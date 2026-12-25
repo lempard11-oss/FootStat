@@ -1,0 +1,63 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1600 1000" preserveAspectRatio="xMidYMid slice">
+  <defs>
+    <clipPath id="field"><rect x="80" y="40" width="1440" height="920" rx="6"/></clipPath>
+    <linearGradient id="grass" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#18935d"/>
+      <stop offset="1" stop-color="#0d5e3b"/>
+    </linearGradient>
+    <radialGradient id="glow" cx="50%" cy="42%" r="72%">
+      <stop offset="0" stop-color="#3fe07f" stop-opacity="0.38"/>
+      <stop offset="1" stop-color="#000000" stop-opacity="0"/>
+    </radialGradient>
+    <pattern id="stripes" width="160" height="1000" patternUnits="userSpaceOnUse">
+      <rect x="0" y="0" width="80" height="1000" fill="#17915c"/>
+      <rect x="80" y="0" width="80" height="1000" fill="#10704a"/>
+    </pattern>
+  </defs>
+
+  <!-- газон -->
+  <rect x="0" y="0" width="1600" height="1000" fill="#0c3a26"/>
+  <g clip-path="url(#field)">
+    <rect x="80" y="40" width="1440" height="920" fill="url(#stripes)"/>
+    <rect x="80" y="40" width="1440" height="920" fill="url(#grass)" opacity="0.5"/>
+    <rect x="80" y="40" width="1440" height="920" fill="url(#glow)"/>
+  </g>
+
+  <!-- разметка поля -->
+  <g fill="none" stroke="#ffffff" stroke-opacity="0.42" stroke-width="6" stroke-linecap="round">
+    <rect x="80" y="40" width="1440" height="920" rx="4"/>
+    <line x1="800" y1="40" x2="800" y2="960"/>
+    <circle cx="800" cy="500" r="135"/>
+    <circle cx="800" cy="500" r="6" fill="#ffffff" fill-opacity="0.5" stroke="none"/>
+    <!-- штрафные площади -->
+    <rect x="80" y="250" width="245" height="500"/>
+    <rect x="1275" y="250" width="245" height="500"/>
+    <!-- вратарские -->
+    <rect x="80" y="385" width="105" height="230"/>
+    <rect x="1415" y="385" width="105" height="230"/>
+    <!-- точки пенальти -->
+    <circle cx="210" cy="500" r="6" fill="#ffffff" fill-opacity="0.5" stroke="none"/>
+    <circle cx="1390" cy="500" r="6" fill="#ffffff" fill-opacity="0.5" stroke="none"/>
+    <!-- дуги -->
+    <path d="M325 409 A135 135 0 0 1 325 591"/>
+    <path d="M1275 409 A135 135 0 0 0 1275 591"/>
+    <!-- угловые -->
+    <path d="M80 78 A38 38 0 0 0 118 40"/>
+    <path d="M1482 40 A38 38 0 0 0 1520 78"/>
+    <path d="M80 922 A38 38 0 0 1 118 960"/>
+    <path d="M1482 960 A38 38 0 0 1 1520 922"/>
+  </g>
+
+  <!-- ворота -->
+  <g fill="none" stroke="#ffffff" stroke-opacity="0.38" stroke-width="6">
+    <rect x="46" y="430" width="34" height="140"/>
+    <rect x="1520" y="430" width="34" height="140"/>
+  </g>
+
+  <!-- декоративный мяч -->
+  <g transform="translate(1435 835)" opacity="0.2">
+    <circle r="105" fill="none" stroke="#ffffff" stroke-width="7"/>
+    <path d="M0 -52 L49 -17 L30 40 L-30 40 L-49 -17 Z" fill="none" stroke="#ffffff" stroke-width="6"/>
+    <path d="M0 -105 L0 -52 M49 -17 L99 -34 M30 40 L60 90 M-30 40 L-60 90 M-49 -17 L-99 -34" fill="none" stroke="#ffffff" stroke-width="6"/>
+  </g>
+</svg>

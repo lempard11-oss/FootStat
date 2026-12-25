@@ -1,0 +1,482 @@
+'use strict';
+const http = require('node:http');
+const fs = require('node:fs');
+const path = require('node:path');
+const os = require('node:os');
+const { URL } = require('node:url');
+
+const tm = require('./lib/transfermarkt');
+const tsdb = require('./lib/thesportsdb');
+const photos = require('./lib/photos');
+const {
+  computeTeamStats,
+  computePrediction,
+  buildComparison,
+  sameTeam,
+  round,
+} = require('./lib/analysis');
+
+const UA_IMG =
+  'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36';
+
+async function proxyImage(res, urlStr) {
+  if (!/^https?:\/\//i.test(String(urlStr || ''))) {
+    res.writeHead(400, { 'Content-Type': 'text/plain; charset=utf-8' });
+    res.end('Некорректный адрес');
+    return;
+  }
+  const r = await fetch(urlStr, {
+    redirect: 'follow',
+    headers: { 'User-Agent': UA_IMG, Accept: 'image/*,*/*;q=0.8' },
+    signal: AbortSignal.timeout(20000),
+  });
+  if (!r.ok) {
+    res.writeHead(502, { 'Content-Type': 'text/plain; charset=utf-8' });
+    res.end('Ошибка загрузки изображения ' + r.status);
+    return;
+  }
+  const ct = (r.headers.get('content-type') || 'image/jpeg').toLowerCase();
+  if (ct.indexOf('image/') !== 0) {
+    res.writeHead(502, { 'Content-Type': 'text/plain; charset=utf-8' });
+    res.end('Это не изображение');
+    return;
+  }
+  const buf = Buffer.from(await r.arrayBuffer());
+  res.writeHead(200, {
+    'Content-Type': ct,
+    'Content-Length': buf.length,
+    'Cache-Control': 'public, max-age=21600',
+  });
+  res.end(buf);
+}
+
+function withTimeout(promise, ms, fallback = null) {
+  return Promise.race([
+    Promise.resolve(promise).catch(() => fallback),
+    new Promise((resolve) => setTimeout(() => resolve(fallback), ms)),
+  ]);
+}
+
+const PORT = Number(process.env.PORT || 3000);
+const HOST = process.env.HOST || '0.0.0.0';
+const PUBLIC_DIR = path.join(__dirname, 'public');
+
+const MIME = {
+  '.html': 'text/html; charset=utf-8',
+  '.css': 'text/css; charset=utf-8',
+  '.js': 'text/javascript; charset=utf-8',
+  '.json': 'application/json; charset=utf-8',
+  '.svg': 'image/svg+xml',
+  '.png': 'image/png',
+  '.ico': 'image/x-icon',
+};
+
+function sendJson(res, status, obj) {
+  const body = JSON.stringify(obj);
+  res.writeHead(status, {
+    'Content-Type': 'application/json; charset=utf-8',
+    'Cache-Control': 'no-store',
+  });
+  res.end(body);
+}
+
+function serveStatic(res, pathname) {
+  let rel = pathname === '/' ? '/index.html' : pathname;
+  rel = decodeURIComponent(rel);
+  const filePath = path.normalize(path.join(PUBLIC_DIR, rel));
+  if (!filePath.startsWith(PUBLIC_DIR)) {
+    res.writeHead(403);
+    res.end('Forbidden');
+    return;
+  }
+  fs.readFile(filePath, (err, data) => {
+    if (err) {
+      res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' });
+      res.end('Не найдено');
+      return;
+    }
+    const ext = path.extname(filePath).toLowerCase();
+    res.writeHead(200, {
+      'Content-Type': MIME[ext] || 'application/octet-stream',
+      'Cache-Control': 'no-cache',
+    });
+    res.end(data);
+  });
+}
+
+async function search(q) {
+  const query = String(q || '').trim();
+  if (!query) return { source: 'tm', teams: [], warnings: [] };
+  try {
+    const teams = await tm.searchTeams(query);
+    if (teams.length) return { source: 'tm', teams, warnings: [] };
+  } catch (e) {
+    // пробуем резервный источник
+  }
+  try {
+    const teams = await tsdb.searchTeams(query);
+    return {
+      source: 'tsdb',
+      teams,
+      warnings: ['Поиск выполнен через резервный источник TheSportsDB (Transfermarkt недоступен).'],
+    };
+  } catch (e) {
+    throw new Error('Поиск не удался: ' + e.message);
+  }
+}
+
+async function loadTeam(team) {
+  if (team.source === 'tsdb') {
+    const data = await tsdb.getTeamData({ id: team.id, name: team.name });
+    data.name = team.name;
+    return data;
+  }
+  const data = await tm.getTeamData({ id: team.id, slug: team.slug });
+  data.name = team.name;
+  return data;
+}
+
+function todayUTC() {
+  const now = new Date();
+  return Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate());
+}
+
+function findFixture(teamA, teamB) {
+  const pairs = [
+    [teamA, teamB],
+    [teamB, teamA],
+  ];
+  for (const [me, other] of pairs) {
+    const fixtures = (me.matches || [])
+      .filter((m) => m.isFuture && sameTeam(m.opponent, other))
+      .sort((a, b) => a.timestamp - b.timestamp);
+    if (fixtures.length) {
+      const f = fixtures[0];
+      const meIsHost = f.venue === 'H';
+      return {
+        fixture: f,
+        me,
+        other,
+        meIsHost,
+        hostIsA: me === teamA ? meIsHost : !meIsHost,
+      };
+    }
+  }
+  return null;
+}
+
+function computeH2H(teamA, teamB) {
+  const seen = new Set();
+  let aWins = 0;
+  let draws = 0;
+  let bWins = 0;
+  const list = [];
+  const push = (m, resultA) => {
+    const key = m.timestamp + '|' + m.homeScore + '-' + m.awayScore + '|' + (m.competition || '');
+    if (seen.has(key)) return;
+    seen.add(key);
+    if (resultA === 'W') aWins++;
+    else if (resultA === 'D') draws++;
+    else if (resultA === 'L') bWins++;
+    list.push({
+      date: m.date,
+      competition: m.competition,
+      venueForA: m.venue,
+      opponent: m.opponent,
+      teamGoals: m.teamGoals,
+      oppGoals: m.oppGoals,
+      resultA,
+      score: m.homeScore + ':' + m.awayScore,
+    });
+  };
+  for (const m of teamA.lastMatches || []) {
+    if (sameTeam(m.opponent, teamB)) push(m, m.result);
+  }
+  for (const m of teamB.lastMatches || []) {
+    if (sameTeam(m.opponent, teamA)) push(m, m.result === 'W' ? 'L' : m.result === 'L' ? 'W' : 'D');
+  }
+  list.sort((x, y) => (x.date < y.date ? 1 : -1));
+  return { played: list.length, aWins, draws, bWins, matches: list };
+}
+
+async function analyze(params) {
+  const parseTeam = (prefix) => {
+    const id = params.get(prefix + 'Id');
+    const name = params.get(prefix + 'Name') || '';
+    const slug = params.get(prefix + 'Slug') || '';
+    const source = params.get(prefix + 'Source') || 'tm';
+    if (!id) throw new Error('Не указана команда (' + prefix + ')');
+    if (source === 'tm' && !slug) throw new Error('Не указан идентификатор команды');
+    const badge =
+      params.get(prefix + 'Badge') ||
+      (source === 'tm' ? 'https://img.a.transfermarkt.technology/wappen/medium/' + id + '.png' : null);
+    return { id, name, slug, source, badge };
+  };
+  const teamAReq = parseTeam('home');
+  const teamBReq = parseTeam('away');
+  if (teamAReq.id === teamBReq.id && teamAReq.source === teamBReq.source) {
+    throw new Error('Выберите две разные команды');
+  }
+
+  const [teamA, teamB] = await Promise.all([loadTeam(teamAReq), loadTeam(teamBReq)]);
+  if (!teamA.name) teamA.name = teamAReq.name || 'Команда 1';
+  if (!teamB.name) teamB.name = teamBReq.name || 'Команда 2';
+  teamA.badge = teamAReq.badge || teamA.badge || null;
+  teamB.badge = teamBReq.badge || teamB.badge || null;
+
+  const warnings = [];
+  teamA.warnings.forEach((w) => warnings.push(teamA.name + ': ' + w));
+  teamB.warnings.forEach((w) => warnings.push(teamB.name + ': ' + w));
+
+  const fixtureInfo = findFixture(teamA, teamB);
+  const referenceTs = fixtureInfo ? fixtureInfo.fixture.timestamp : todayUTC();
+  const hostIsA = fixtureInfo ? fixtureInfo.hostIsA : true;
+
+  const computeRest = (team) => {
+    // берём ближайший матч команды строго перед целевым матчем (прошлый или запланированный)
+    const prior = (team.matches || [])
+      .filter((m) => m.timestamp < referenceTs)
+      .sort((a, b) => b.timestamp - a.timestamp);
+    if (!prior.length) return null;
+    return Math.max(0, Math.round((referenceTs - prior[0].timestamp) / 86400000));
+  };
+
+  teamA.restDays = computeRest(teamA);
+  teamB.restDays = computeRest(teamB);
+  teamA.stats = computeTeamStats(teamA.lastMatches, teamA.name);
+  teamB.stats = computeTeamStats(teamB.lastMatches, teamB.name);
+
+  if (!fixtureInfo) {
+    warnings.push('Очный матч не найден в календаре команд. Прогноз рассчитан в предположении, что ' + teamA.name + ' играет дома.');
+  }
+  if (teamA.stats.played < 5 || teamB.stats.played < 5) {
+    warnings.push('У одной из команд менее 5 сыгранных матчей в выборке — прогноз менее надёжен.');
+  }
+
+  const homeTeam = hostIsA ? teamA : teamB;
+  const awayTeam = hostIsA ? teamB : teamA;
+
+  const prediction = computePrediction({
+    statsHome: homeTeam.stats,
+    statsAway: awayTeam.stats,
+    injuriesHome: homeTeam.injuries,
+    injuriesAway: awayTeam.injuries,
+    homeName: homeTeam.name,
+    awayName: awayTeam.name,
+    injuriesKnown: homeTeam.source === 'tm' && awayTeam.source === 'tm',
+  });
+
+  const comparison = buildComparison(teamA, teamB, hostIsA);
+  const h2h = computeH2H(teamA, teamB);
+  comparison.push({
+    label: 'Очные встречи (в выборке)',
+    home: h2h.played ? h2h.aWins + ' В / ' + h2h.draws + ' Н / ' + h2h.bWins + ' П' : '—',
+    away: h2h.played ? h2h.bWins + ' В / ' + h2h.draws + ' Н / ' + h2h.aWins + ' П' : '—',
+    better: h2h.played ? (h2h.aWins > h2h.bWins ? 'home' : h2h.bWins > h2h.aWins ? 'away' : 'equal') : null,
+  });
+
+  const matchInfo = fixtureInfo
+    ? {
+        found: true,
+        date: fixtureInfo.fixture.date,
+        timestamp: fixtureInfo.fixture.timestamp,
+        competition: fixtureInfo.fixture.competition,
+        homeName: hostIsA ? teamA.name : teamB.name,
+        awayName: hostIsA ? teamB.name : teamA.name,
+        homeId: hostIsA ? teamA.id : teamB.id,
+        awayId: hostIsA ? teamB.id : teamA.id,
+        homeBadge: hostIsA ? teamA.badge : teamB.badge,
+        awayBadge: hostIsA ? teamB.badge : teamA.badge,
+      }
+    : {
+        found: false,
+        date: null,
+        competition: null,
+        homeName: teamA.name,
+        awayName: teamB.name,
+        homeId: teamA.id,
+        awayId: teamB.id,
+        homeBadge: teamA.badge || null,
+        awayBadge: teamB.badge || null,
+      };
+
+  const serializeTeam = (t) => ({
+    id: t.id,
+    name: t.name,
+    badge: t.badge || null,
+    source: t.source,
+    league: t.league,
+    rank: t.rank,
+    restDays: t.restDays,
+    stats: t.stats,
+    injuries: t.injuries,
+    squad: t.squad || null,
+    rumors: t.rumors || [],
+    trophies: t.trophies || [],
+    table: t.table || null,
+    lastMatches: t.lastMatches.map((m) => ({
+      date: m.date,
+      competition: m.competition,
+      venue: m.venue,
+      opponent: m.opponent,
+      teamGoals: m.teamGoals,
+      oppGoals: m.oppGoals,
+      result: m.result,
+    })),
+    nextMatches: (t.matches || [])
+      .filter((m) => m.isFuture)
+      .sort((a, b) => a.timestamp - b.timestamp)
+      .slice(0, 5)
+      .map((m) => ({
+        date: m.date,
+        competition: m.competition,
+        venue: m.venue,
+        opponent: m.opponent,
+      })),
+  });
+
+  return {
+    ok: true,
+    meta: {
+      generatedAt: new Date().toISOString(),
+      sources: [
+        ...new Set([
+          teamA.source === 'tm' ? 'Transfermarkt' : 'TheSportsDB',
+          teamB.source === 'tm' ? 'Transfermarkt' : 'TheSportsDB',
+        ]),
+      ],
+      warnings,
+    },
+    match: matchInfo,
+    teams: { a: serializeTeam(teamA), b: serializeTeam(teamB) },
+    h2h,
+    comparison,
+    prediction,
+  };
+}
+
+const server = http.createServer(async (req, res) => {
+  try {
+    const u = new URL(req.url, 'http://localhost');
+    if (u.pathname === '/api/search') {
+      const result = await search(u.searchParams.get('q'));
+      return sendJson(res, 200, { ok: true, ...result });
+    }
+    if (u.pathname === '/api/image') {
+      return await proxyImage(res, u.searchParams.get('url'));
+    }
+    if (u.pathname === '/api/team-photo') {
+      const source = u.searchParams.get('source') || 'tm';
+      const tmId = source === 'tm' ? u.searchParams.get('id') : null;
+      const slug = u.searchParams.get('slug') || '';
+      const tsdbId = source === 'tsdb' ? u.searchParams.get('id') : null;
+      const name = u.searchParams.get('name') || '';
+
+      let coach = null;
+      if (source === 'tm' && tmId && slug) {
+        try {
+          coach = await withTimeout(tm.getTeamCoach({ id: tmId, slug }), 12000, null);
+        } catch {
+          /* нет данных о тренере */
+        }
+      }
+
+      // 1) фото главного тренера: сначала Transfermarkt, потом поиск в интернете
+      if (coach && coach.photo) {
+        return sendJson(res, 200, {
+          ok: true,
+          photo: coach.photo,
+          type: 'coach',
+          coachName: coach.name || null,
+          source: coach.source || 'Transfermarkt',
+        });
+      }
+      if (coach && coach.name) {
+        // 1b) Википедия
+        try {
+          const wiki = await withTimeout(photos.getWikipediaCoachPhoto({ coachName: coach.name }), 7000, null);
+          if (wiki && wiki.photo) {
+            return sendJson(res, 200, {
+              ok: true,
+              photo: wiki.photo,
+              type: 'coach',
+              coachName: coach.name,
+              source: wiki.source || 'Wikipedia',
+            });
+          }
+        } catch {
+          /* пробуем дальше */
+        }
+        // 1c) поиск по картинкам в интернете
+        try {
+          const webCoach = await withTimeout(photos.getCoachPhoto({ coachName: coach.name, teamName: name }), 12000, null);
+          if (webCoach && webCoach.photo) {
+            return sendJson(res, 200, {
+              ok: true,
+              photo: webCoach.photo,
+              type: 'coach',
+              coachName: coach.name,
+              source: webCoach.source || 'Интернет',
+            });
+          }
+        } catch {
+          /* пробуем дальше */
+        }
+      }
+
+      // 2) фото тренировки команды
+      let photo = null;
+      try {
+        photo = await withTimeout(photos.getTrainingPhoto({ name }), 12000, null);
+      } catch {
+        /* пробуем резервный источник */
+      }
+      if (!photo) {
+        try {
+          photo = await withTimeout(tsdb.getTeamPhoto({ id: tsdbId, name }), 8000, null);
+        } catch {
+          /* нет фото */
+        }
+      }
+      return sendJson(res, 200, {
+        ok: true,
+        ...(photo || { photo: null }),
+        coachName: coach && coach.name ? coach.name : null,
+      });
+    }
+    if (u.pathname === '/api/analysis') {
+      const result = await analyze(u.searchParams);
+      return sendJson(res, 200, result);
+    }
+    if (u.pathname === '/api/health') {
+      return sendJson(res, 200, { ok: true, time: new Date().toISOString() });
+    }
+    return serveStatic(res, u.pathname);
+  } catch (err) {
+    return sendJson(res, 500, { ok: false, error: err && err.message ? err.message : String(err) });
+  }
+});
+
+function lanAddresses() {
+  const out = [];
+  const ifaces = os.networkInterfaces();
+  for (const name of Object.keys(ifaces)) {
+    for (const it of ifaces[name] || []) {
+      if (it.family === 'IPv4' && !it.internal) out.push(it.address);
+    }
+  }
+  return out;
+}
+
+if (require.main === module) {
+  server.listen(PORT, HOST, () => {
+    console.log('Футбольный анализатор запущен.');
+    console.log('  На этом компьютере:  http://localhost:' + PORT);
+    for (const ip of lanAddresses()) {
+      console.log('  В локальной сети:    http://' + ip + ':' + PORT);
+    }
+    console.log('Для доступа с телефона/планшета/другого ПК откройте адрес из локальной сети (устройства должны быть в одной Wi-Fi/сети).');
+  });
+}
+
+module.exports = { server, analyze, search, computeH2H, findFixture };
