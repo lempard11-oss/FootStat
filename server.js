@@ -251,6 +251,8 @@ async function analyze(params) {
 
   const fast = params.get('fast') === '1';
   const [teamA, teamB] = await Promise.all([loadTeam(teamAReq, fast), loadTeam(teamBReq, fast)]);
+  teamA.slug = teamA.slug || teamAReq.slug || '';
+  teamB.slug = teamB.slug || teamBReq.slug || '';
   if (!teamA.name) teamA.name = teamAReq.name || 'Команда 1';
   if (!teamB.name) teamB.name = teamBReq.name || 'Команда 2';
   teamA.badge = teamAReq.badge || teamA.badge || null;
@@ -317,6 +319,8 @@ async function analyze(params) {
         awayName: hostIsA ? teamB.name : teamA.name,
         homeId: hostIsA ? teamA.id : teamB.id,
         awayId: hostIsA ? teamB.id : teamA.id,
+        homeSlug: hostIsA ? (teamA.slug || '') : (teamB.slug || ''),
+        awaySlug: hostIsA ? (teamB.slug || '') : (teamA.slug || ''),
         homeBadge: hostIsA ? teamA.badge : teamB.badge,
         awayBadge: hostIsA ? teamB.badge : teamA.badge,
         played: Boolean(fixtureInfo.played),
@@ -339,6 +343,7 @@ async function analyze(params) {
   const serializeTeam = (t) => ({
     id: t.id,
     name: t.name,
+    slug: t.slug || '',
     badge: t.badge || null,
     source: t.source,
     league: t.league,
