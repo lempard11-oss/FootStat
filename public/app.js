@@ -599,17 +599,19 @@
     var awayLogo = m.awayBadge
       ? '<img class="mb-logo" src="' + esc(m.awayBadge) + '" alt="' + esc(m.awayName) + '">'
       : '<span class="mb-logo logo-fallback">⚽</span>';
+    var hasScore = m.found && m.played && m.homeScore != null && m.awayScore != null;
     var teamsRow = '<div class="mb-teams">' +
       '<div class="mb-team"><span class="mb-logo-wrap">' + homeLogo + '</span><span class="mb-name">' + esc(m.homeName) + '</span></div>' +
-      '<span class="mb-vs">VS</span>' +
+      '<span class="mb-vs">' + (hasScore ? esc(m.homeScore) + ':' + esc(m.awayScore) : 'VS') + '</span>' +
       '<div class="mb-team"><span class="mb-logo-wrap">' + awayLogo + '</span><span class="mb-name">' + esc(m.awayName) + '</span></div>' +
       '</div>';
     var metaText = m.found
-      ? fmtDate(m.date) + (m.competition ? ' · ' + esc(m.competition) : '')
+      ? fmtDate(m.date) + (m.competition ? ' · ' + esc(m.competition) : '') + (hasScore ? ' · матч сыгран' : '')
       : 'Очный матч не найден в календаре. Прогноз построен при условии, что ' + esc(m.homeName) + ' играет дома.';
+    var badgeText = !m.found ? 'Календарь не найден' : (hasScore ? 'Сыгран' : (m.isToday ? 'Сегодня' : 'Ближайший матч'));
     html += '<div class="result-section match-banner">' +
       '<div class="mb-main">' + teamsRow + '<div class="m-meta">' + metaText + '</div></div>' +
-      '<span class="badge">' + (m.found ? 'Ближайший матч' : 'Календарь не найден') + '</span></div>';
+      '<span class="badge">' + badgeText + '</span></div>';
 
     html += renderSquadValue(a, b);
     html += renderTrophies(a, b);
@@ -885,11 +887,13 @@
     return String(s || '').toLowerCase().replace(/ё/g, 'е').replace(/[^a-z0-9а-я]+/g, ' ').trim();
   }
   function fixtureMatchesFilters(f, todayUTC) {
-    var ts = parseDDMMYYYY(f.date);
+    var ts = parseDDMMYYYY(f.originalDate || f.date);
     if (ts == null) return false;
-    if (fixturesFilter.period === 'today' && ts !== todayUTC) return false;
+    var isPlayed = Boolean(f.played);
+    if (fixturesFilter.period === 'today' && (ts !== todayUTC)) return false;
     if (fixturesFilter.period === 'tomorrow' && ts !== todayUTC + 86400000) return false;
     if (fixturesFilter.period === 'week' && (ts < todayUTC || ts > todayUTC + 6 * 86400000)) return false;
+    if (fixturesFilter.period === 'past' && (!isPlayed || ts > todayUTC || ts < todayUTC - 7 * 86400000)) return false;
     if (fixturesFilter.league && (f.competition || '') !== fixturesFilter.league) return false;
     if (fixturesFilter.team) {
       var raw = String(fixturesFilter.team).trim();
@@ -927,11 +931,14 @@
         html += '<div class="fixture-date">' + esc(f.date) + '</div>';
       }
       var fid = String(f.home && f.home.id) + '|' + String(f.away && f.away.id) + '|' + f.date;
-      html += '<div class="fixture-row" data-fid="' + esc(fid) + '">' +
+      var midText = f.played ? (esc(f.homeScore) + ':' + esc(f.awayScore)) : (f.time ? esc(f.time) : '');
+      var predCell = f.played ? '<span class="fx-pred-val fx-played">завершён</span>' :
+        '<button type="button" class="fx-pred-btn" data-fid="' + esc(fid) + '">Прогноз</button>';
+      html += '<div class="fixture-row' + (f.played ? ' played' : '') + '" data-fid="' + esc(fid) + '">' +
         '<span class="fx-team fx-home">' + esc(f.home && f.home.name) + '</span>' +
-        '<span class="fx-mid">' + (f.time ? esc(f.time) : '') + '<span class="fx-comp">' + esc(f.competition || '') + '</span></span>' +
+        '<span class="fx-mid">' + midText + '<span class="fx-comp">' + esc(f.competition || '') + '</span></span>' +
         '<span class="fx-team fx-away">' + esc(f.away && f.away.name) + '</span>' +
-        '<span class="fx-pred"><button type="button" class="fx-pred-btn" data-fid="' + esc(fid) + '">Прогноз</button></span>' +
+        '<span class="fx-pred">' + predCell + '</span>' +
         '</div>';
     });
     list.innerHTML = html;
@@ -989,6 +996,7 @@
       '<div class="fx-periods">' +
       '<button type="button" class="fx-period" data-period="today">Сегодня</button>' +
       '<button type="button" class="fx-period active" data-period="week">Неделя</button>' +
+      '<button type="button" class="fx-period" data-period="past">Прошедшие</button>' +
       '</div>' +
       '<input type="search" id="fx-team" class="fx-input" placeholder="Команда (например: Арсенал)" autocomplete="off">' +
       '<select id="fx-league" class="fx-input fx-select"><option value="">Все лиги</option></select>' +
@@ -1017,7 +1025,7 @@
     if (!document.getElementById('fixtures-list')) buildFixturesUi(host);
     var status = document.getElementById('fixtures-status');
     if (fixturesAll) { renderFixtures(); return; }
-    fetchRetry('/api/fixtures?limit=100', { attempts: 3, timeoutMs: 20000 })
+    fetchRetry('/api/fixtures?limit=200&includePast=1', { attempts: 3, timeoutMs: 20000 })
       .then(function (res) {
         if (!res || !res.ok) throw new Error((res && res.error) || 'Ошибка загрузки матчей');
         fixturesAll = res.fixtures || [];

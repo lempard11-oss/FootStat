@@ -146,9 +146,11 @@ function findFixture(teamA, teamB) {
     [teamA, teamB],
     [teamB, teamA],
   ];
+  const today = todayUTC();
+  // 1) ближайший матч сегодня или в будущем (включая матч, который идёт/сыгран сегодня)
   for (const [me, other] of pairs) {
     const fixtures = (me.matches || [])
-      .filter((m) => m.isFuture && sameTeam(m.opponent, other))
+      .filter((m) => m.timestamp >= today && sameTeam(m.opponent, other))
       .sort((a, b) => a.timestamp - b.timestamp);
     if (fixtures.length) {
       const f = fixtures[0];
@@ -159,7 +161,36 @@ function findFixture(teamA, teamB) {
         other,
         meIsHost,
         hostIsA: me === teamA ? meIsHost : !meIsHost,
+        played: f.homeScore != null && f.awayScore != null,
       };
+    }
+  }
+  // 2) если уже сыграли — последний завершённый очный матч (за последние 7 дней)
+  for (const [me, other] of pairs) {
+    const played = (me.matches || [])
+      .filter((m) => m.homeScore != null && m.awayScore != null && m.timestamp < today && sameTeam(m.opponent, other))
+      .sort((a, b) => b.timestamp - a.timestamp);
+    if (played.length && today - played[0].timestamp <= 7 * 86400000) {
+      const f = played[0];
+      const meIsHost = f.venue === 'H';
+      return {
+        fixture: f,
+        me,
+        other,
+        meIsHost,
+        hostIsA: me === teamA ? meIsHost : !meIsHost,
+        played: true,
+      };
+    }
+  }
+  for (const [me, other] of pairs) {
+    const fixtures = (me.matches || [])
+      .filter((m) => m.isFuture && sameTeam(m.opponent, other))
+      .sort((a, b) => a.timestamp - b.timestamp);
+    if (fixtures.length) {
+      const f = fixtures[0];
+      const meIsHost = f.venue === 'H';
+      return { fixture: f, me, other, meIsHost, hostIsA: me === teamA ? meIsHost : !meIsHost, played: false };
     }
   }
   return null;
@@ -288,6 +319,10 @@ async function analyze(params) {
         awayId: hostIsA ? teamB.id : teamA.id,
         homeBadge: hostIsA ? teamA.badge : teamB.badge,
         awayBadge: hostIsA ? teamB.badge : teamA.badge,
+        played: Boolean(fixtureInfo.played),
+        homeScore: fixtureInfo.fixture.homeScore,
+        awayScore: fixtureInfo.fixture.awayScore,
+        isToday: fixtureInfo.fixture.timestamp >= todayUTC() && fixtureInfo.fixture.timestamp < todayUTC() + 86400000,
       }
     : {
         found: false,
@@ -450,9 +485,10 @@ const server = http.createServer(async (req, res) => {
       return sendJson(res, 200, result);
     }
     if (u.pathname === '/api/fixtures') {
-      const limit = Math.max(1, Math.min(100, Number(u.searchParams.get('limit') || 30)));
+      const limit = Math.max(1, Math.min(200, Number(u.searchParams.get('limit') || 30)));
+      const includePast = u.searchParams.get('includePast') === '1';
       try {
-        const fixtures = await tm.getUpcomingFixtures({ limit });
+        const fixtures = await tm.getUpcomingFixtures({ limit, includePast });
         return sendJson(res, 200, { ok: true, fixtures });
       } catch (e) {
         return sendJson(res, 500, { ok: false, error: 'Не удалось загрузить матчи: ' + e.message });
