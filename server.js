@@ -449,6 +449,15 @@ const server = http.createServer(async (req, res) => {
       const result = await analyze(u.searchParams);
       return sendJson(res, 200, result);
     }
+    if (u.pathname === '/api/fixtures') {
+      const limit = Math.max(1, Math.min(100, Number(u.searchParams.get('limit') || 30)));
+      try {
+        const fixtures = await tm.getUpcomingFixtures({ limit });
+        return sendJson(res, 200, { ok: true, fixtures });
+      } catch (e) {
+        return sendJson(res, 500, { ok: false, error: 'Не удалось загрузить матчи: ' + e.message });
+      }
+    }
     if (u.pathname === '/api/asset') {
       const name = String(u.searchParams.get('name') || '');
       const allowed = { 'styles.css': 'text/css; charset=utf-8', 'app.js': 'text/javascript; charset=utf-8', 'teams.js': 'text/javascript; charset=utf-8', 'err-handler.js': 'text/javascript; charset=utf-8', 'index.html': 'text/html; charset=utf-8' };

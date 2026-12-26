@@ -721,6 +721,46 @@
       });
   });
 
+
+  // Вкладка «Футбольные матчи»: ближайшие матчи с расписанием
+  var fixturesLoaded = false;
+  function loadFixtures() {
+    var host = document.getElementById('panel-matches');
+    if (!host) return;
+    var list = document.getElementById('fixtures-list');
+    if (!list) {
+      host.innerHTML = '<section class="card empty-panel"><h2 class="section-title">Футбольные матчи</h2><div id="fixtures-status" class="kv">Загружаю ближайшие матчи…</div><div id="fixtures-list"></div></section>';
+      list = document.getElementById('fixtures-list');
+    }
+    if (fixturesLoaded) return;
+    var status = document.getElementById('fixtures-status');
+    fetchRetry('/api/fixtures?limit=30', { attempts: 3, timeoutMs: 20000 })
+      .then(function (res) {
+        if (!res || !res.ok) throw new Error((res && res.error) || 'Ошибка загрузки матчей');
+        fixturesLoaded = true;
+        if (status) status.textContent = '';
+        var fixtures = res.fixtures || [];
+        if (!fixtures.length) { if (status) status.textContent = 'Ближайших матчей пока нет.'; return; }
+        var html = '';
+        var lastDate = '';
+        fixtures.forEach(function (f) {
+          if (f.date !== lastDate) {
+            lastDate = f.date;
+            html += '<div class="fixture-date">' + esc(f.date) + '</div>';
+          }
+          html += '<div class="fixture-row">' +
+            '<span class="fx-team fx-home">' + esc(f.home && f.home.name) + '</span>' +
+            '<span class="fx-mid">' + (f.time ? esc(f.time) : '') + '<span class="fx-comp">' + esc(f.competition || '') + '</span></span>' +
+            '<span class="fx-team fx-away">' + esc(f.away && f.away.name) + '</span>' +
+            '</div>';
+        });
+        list.innerHTML = html;
+      })
+      .catch(function (err) {
+        if (status) status.textContent = 'Не удалось загрузить матчи: ' + esc(err.message);
+      });
+  }
+
   // Вкладки
   (function setupTabs() {
     var nav = document.getElementById('tabs');
@@ -739,6 +779,7 @@
         p.classList.toggle('active', p.id === 'panel-' + name);
       }
       try { history.replaceState(null, '', '#' + name); } catch (e) {}
+      if (name === 'matches') loadFixtures();
     }
     for (var k = 0; k < buttons.length; k++) {
       buttons[k].addEventListener('click', function () {

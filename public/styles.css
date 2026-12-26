@@ -371,3 +371,13 @@ table.league-table tbody tr:hover { background: rgba(255,255,255,.03); }
 .tab-panel.active { display: block; }
 .empty-panel { margin-top: 14px; padding: 20px; }
 .empty-panel .section-title { margin-bottom: 6px; }
+
+/* Футбольные матчи */
+.fixture-date { margin: 16px 0 6px; font-weight: 700; color: var(--accent-2); font-size: 14px; letter-spacing: .03em; }
+.fixture-row { display: flex; align-items: center; gap: 10px; padding: 10px 12px; border-bottom: 1px solid rgba(255,255,255,.06); }
+.fixture-row:last-child { border-bottom: 0; }
+.fx-team { flex: 1 1 0; font-size: 15px; }
+.fx-home { text-align: right; }
+.fx-away { text-align: left; }
+.fx-mid { flex: 0 0 auto; min-width: 110px; text-align: center; display: flex; flex-direction: column; gap: 2px; color: var(--muted); font-size: 13px; }
+.fx-comp { font-size: 11px; color: var(--muted); }
