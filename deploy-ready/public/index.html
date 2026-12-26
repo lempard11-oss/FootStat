@@ -21,6 +21,13 @@
   </header>
 
   <main class="container">
+
+    <nav class="tabs" id="tabs" role="tablist" aria-label="Разделы">
+      <button class="tab active" role="tab" data-tab="info" aria-selected="true" id="tab-info">Информация</button>
+      <button class="tab" role="tab" data-tab="bets" aria-selected="false" id="tab-bets">Аналитика ставок</button>
+      <button class="tab" role="tab" data-tab="matches" aria-selected="false" id="tab-matches">Футбольные матчи</button>
+    </nav>
+    <div class="tab-panel active" id="panel-info" role="tabpanel" aria-labelledby="tab-info">
     <section class="card picker" aria-label="Выбор команд">
       <div class="picker-grid">
         <div class="team-pick">
@@ -54,13 +61,22 @@
     <div id="status" class="status" role="status" aria-live="polite"></div>
 
     <div id="results"></div>
+    </div>
+
+    <div class="tab-panel" id="panel-bets" role="tabpanel" aria-labelledby="tab-bets">
+      <section class="card empty-panel"><h2 class="section-title">Аналитика ставок</h2><p class="kv">Раздел пока пуст. Скоро добавим аналитику ставок.</p></section>
+    </div>
+
+    <div class="tab-panel" id="panel-matches" role="tabpanel" aria-labelledby="tab-matches">
+      <section class="card empty-panel"><h2 class="section-title">Футбольные матчи</h2><p class="kv">Раздел пока пуст. Скоро добавим футбольные матчи.</p></section>
+    </div>
   </main>
 
   
 <footer class="footer">
     <div class="container">
       <p>Прогноз носит вероятностный характер и основан на статистике последних матчей. Это не гарантия результата и не финансовая рекомендация.</p>
-      <p>Источники данных: Transfermarkt, TheSportsDB. Онлайн-версия: footballanalytics.ru · v2026-12-26d · <span id="js-state">JS…</span></p>
+      <p>Источники данных: Transfermarkt, TheSportsDB. Онлайн-версия: footballanalytics.ru · v2026-12-26l · <span id="js-state">JS…</span></p>
     </div>
   </footer>
 
@@ -107,6 +123,6 @@
       });
     });
   })();
-  </script></script></script></script></script>
+  </script>
 </body>
 </html>

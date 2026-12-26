@@ -585,7 +585,162 @@ async function getTeamCoach({ id, slug } = {}) {
   }
 }
 
+
+// Список ближайших матчей с расписанием: лиги Transfermarkt -> строки begegnungZeile.
+const FIXTURE_LEAGUES = [
+  { slug: 'premier-league', code: 'GB1', name: 'Premier League' },
+  { slug: 'laliga', code: 'ES1', name: 'LaLiga' },
+  { slug: 'bundesliga', code: 'L1', name: 'Bundesliga' },
+  { slug: 'serie-a', code: 'IT1', name: 'Serie A' },
+  { slug: 'ligue-1', code: 'FR1', name: 'Ligue 1' },
+  { slug: 'uefa-champions-league', code: 'CL', name: 'Champions League' },
+];
+
+
+function parseFixtureTime(dateStr, timeStr) {
+  const dm = String(dateStr || '').match(/(\d{2})\/(\d{2})\/(\d{4})/);
+  if (!dm) return null;
+  let hh = 0, mm = 0;
+  if (timeStr) {
+    const tm2 = String(timeStr).match(/(\d{1,2}):(\d{2})\s*(AM|PM)?/i);
+    if (tm2) {
+      hh = Number(tm2[1]); mm = Number(tm2[2]);
+      const ap = (tm2[3] || '').toUpperCase();
+      if (ap === 'PM' && hh < 12) hh += 12;
+      if (ap === 'AM' && hh === 12) hh = 0;
+    }
+  }
+  const dmMs = Date.UTC(Number(dm[3]), Number(dm[2]) - 1, Number(dm[1]), hh, mm);
+  return { utcMs: dmMs, hasTime: Boolean(timeStr) };
+}
+
+function moscowParts(utcMs) {
+  const d = new Date(utcMs + 3 * 3600 * 1000);
+  const pad = (n) => String(n).padStart(2, '0');
+  return {
+    date: pad(d.getUTCDate()) + '/' + pad(d.getUTCMonth() + 1) + '/' + d.getUTCFullYear(),
+    time: pad(d.getUTCHours()) + ':' + pad(d.getUTCMinutes()),
+  };
+}
+
+function parseLeagueFixtures(text, competition) {
+  const out = [];
+  const rows = [...text.matchAll(/<tr[^>]*class="[^"]*begegnungZeile[^"]*"[\s\S]*?<\/tr>/g)].map((m) => m[0]);
+  let date = null;
+  for (const row of rows) {
+    const dm = row.match(/(\d{2})\/(\d{2})\/(\d{4})/);
+    if (dm) date = dm[1] + '/' + dm[2] + '/' + dm[3];
+    if (!date) continue;
+    const links = [...row.matchAll(/href="\/[^"]*\/spielplan\/verein\/(\d+)[^"]*"[^>]*>([^<]+)</g)].map((x) => ({
+      id: x[1],
+      name: stripTags(x[2]).trim(),
+    }));
+    if (links.length < 2) continue;
+    const timeM = row.match(/<span class="matchresult[^"]*">([^<]+)<\/span>/);
+    const timeVal = timeM ? timeM[1].trim() : null;
+    const isScore = Boolean(timeVal && /^\d+\s*:\s*\d+$/.test(timeVal));
+    const badgeLinks = [...row.matchAll(/<img[^>]+src="([^"]+)"[^>]+title="([^"]*)"/g)].map((x) => ({ src: x[1], title: x[2] }));
+    const homeBadge = badgeLinks.find((b) => b.title === links[0].name) || badgeLinks[0] || null;
+    const awayBadge = badgeLinks.find((b) => b.title === links[1].name) || badgeLinks[1] || null;
+    const timeStr = isScore ? null : timeVal;
+    const pt = parseFixtureTime(date, timeStr);
+    const ms = pt ? moscowParts(pt.utcMs) : null;
+    let homeScore = null, awayScore = null;
+    if (isScore) {
+      const sm = timeVal.match(/^(\d+)\s*:\s*(\d+)$/);
+      if (sm) { homeScore = Number(sm[1]); awayScore = Number(sm[2]); }
+    }
+    out.push({
+      date: ms ? ms.date : date,
+      time: pt && pt.hasTime && ms ? ms.time : null,
+      originalDate: date,
+      originalTime: timeVal,
+      played: isScore,
+      homeScore,
+      awayScore,
+      competition,
+      home: { id: links[0].id, name: links[0].name, badge: homeBadge ? homeBadge.src : null },
+      away: { id: links[1].id, name: links[1].name, badge: awayBadge ? awayBadge.src : null },
+    });
+  }
+  return out;
+}
+
+function tsFromDDMMYYYY(s) {
+  const m = String(s || '').match(/(\d{2})\/(\d{2})\/(\d{4})/);
+  if (!m) return null;
+  return Date.UTC(Number(m[3]), Number(m[2]) - 1, Number(m[1]));
+}
+
+async function getUpcomingFixtures({ limit = 30, includePast = false } = {}) {
+  const now = new Date();
+  const todayUTC = Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate());
+  const all = [];
+  await Promise.all(
+    FIXTURE_LEAGUES.map(async (lg) => {
+      try {
+        const url = BASE + '/' + lg.slug + '/startseite/wettbewerb/' + lg.code;
+        let res = await fetchText(url, { maxAgeMs: 10 * 60 * 1000, timeoutMs: 15000, retries: 2 });
+        // Иногда Transfermarkt отдаёт страницу-заглушку (согласие на cookies) — тогда обновляем принудительно.
+        if (res.text.indexOf('begegnungZeile') < 0) {
+          try {
+            res = await fetchText(url, { maxAgeMs: 0, timeoutMs: 15000, retries: 2 });
+          } catch (e) { /* оставим как есть */ }
+        }
+        const rows = parseLeagueFixtures(res.text, lg.name);
+        for (const r of rows) {
+          const ts = tsFromDDMMYYYY(r.originalDate || r.date);
+          if (ts == null) continue;
+          const isPast = ts < todayUTC;
+          if (isPast && (!includePast || ts < todayUTC - 7 * 86400000)) continue;
+          all.push({ ...r, timestamp: ts });
+        }
+      } catch (e) {
+        /* лига не загрузилась — пропускаем */
+      }
+    })
+  );
+  all.sort((a, b) => (a.timestamp - b.timestamp) || 0);
+  return all.slice(0, limit);
+}
+
+
+// Найти результат матча команды по дате и сопернику (для «Аналитики ставок»).
+async function getMatchResult({ id, slug, opponentId, opponentName, date }) {
+  if (!id || !slug) return null;
+  const now = new Date();
+  const baseYear = getSeasonYear(now);
+  const seasons = [baseYear, baseYear - 1, baseYear + 1];
+  for (const year of seasons) {
+    let page;
+    try {
+      const text = await getSchedulePage(id, slug, year);
+      page = parseSchedulePage(text, id, year, now, null);
+    } catch (e) {
+      continue;
+    }
+    const match = (page.matches || []).find((m) => {
+      if (date && m.date !== date) return false;
+      if (opponentId && String(m.opponent && m.opponent.id) === String(opponentId)) return true;
+      if (opponentName && m.opponent && m.opponent.name && m.opponent.name.toLowerCase() === String(opponentName).toLowerCase()) return true;
+      return false;
+    });
+    if (match && match.homeScore != null && match.awayScore != null) {
+      return {
+        date: match.date,
+        homeScore: match.homeScore,
+        awayScore: match.awayScore,
+        venueForAskedTeam: match.venue,
+        opponent: match.opponent,
+        competition: match.competition,
+      };
+    }
+  }
+  return null;
+}
 module.exports = {
+  getMatchResult,
+  getUpcomingFixtures,
   searchTeams,
   getTeamData,
   getInjuries,
