@@ -458,6 +458,90 @@ const server = http.createServer(async (req, res) => {
         return sendJson(res, 500, { ok: false, error: 'Не удалось загрузить матчи: ' + e.message });
       }
     }
+    if (u.pathname === '/api/result') {
+      const id = u.searchParams.get('id');
+      const slug = u.searchParams.get('slug') || '';
+      const opponentId = u.searchParams.get('opponentId') || '';
+      const opponentName = u.searchParams.get('opponentName') || '';
+      const date = u.searchParams.get('date') || '';
+      if (!id || !slug) return sendJson(res, 400, { ok: false, error: 'Не указана команда' });
+      try {
+        const result = await tm.getMatchResult({ id, slug, opponentId, opponentName, date });
+        if (!result) return sendJson(res, 200, { ok: true, found: false });
+        const homeWin = result.homeScore > result.awayScore;
+        const draw = result.homeScore === result.awayScore;
+        const awayWin = result.awayScore > result.homeScore;
+        return sendJson(res, 200, {
+          ok: true,
+          found: true,
+          date: result.date,
+          homeScore: result.homeScore,
+          awayScore: result.awayScore,
+          outcome: homeWin ? 'home' : draw ? 'draw' : 'away',
+          over25: result.homeScore + result.awayScore > 2.5,
+          btts: result.homeScore > 0 && result.awayScore > 0,
+        });
+      } catch (e) {
+        return sendJson(res, 500, { ok: false, error: e.message });
+      }
+    }
+
+const slugCache = new Map();
+async function resolveTeamSlug(id) {
+  if (!id) return null;
+  if (slugCache.has(id)) return slugCache.get(id);
+  try {
+    const r = await fetch('https://www.transfermarkt.com/x/startseite/verein/' + encodeURIComponent(id), {
+      redirect: 'follow',
+      headers: { 'User-Agent': UA_IMG, 'Accept-Language': 'en-US,en;q=0.9' },
+      signal: AbortSignal.timeout(12000),
+    });
+    const m = String(r.url || '').match(/transfermarkt\.com\/([^/]+)\/startseite\/verein\//);
+    const slug = m ? m[1] : null;
+    if (slug) slugCache.set(id, slug);
+    return slug;
+  } catch (e) {
+    return null;
+  }
+}
+    if (u.pathname === '/api/predict') {
+      const homeId = u.searchParams.get('homeId');
+      const awayId = u.searchParams.get('awayId');
+      const homeName = u.searchParams.get('homeName') || '';
+      const awayName = u.searchParams.get('awayName') || '';
+      const date = u.searchParams.get('date') || '';
+      if (!homeId || !awayId) return sendJson(res, 400, { ok: false, error: 'Не указаны команды' });
+      try {
+        const [hSlug, aSlug] = await Promise.all([resolveTeamSlug(homeId), resolveTeamSlug(awayId)]);
+        if (!hSlug || !aSlug) return sendJson(res, 200, { ok: false, error: 'Не удалось определить команды' });
+        const params = new URLSearchParams();
+        params.set('homeId', homeId); params.set('homeName', homeName); params.set('homeSlug', hSlug); params.set('homeSource', 'tm');
+        params.set('awayId', awayId); params.set('awayName', awayName); params.set('awaySlug', aSlug); params.set('awaySource', 'tm');
+        params.set('fast', '1');
+        const result = await analyze(params);
+        const minPlayed = Math.min(
+          (result.teams && result.teams.a && result.teams.a.stats && result.teams.a.stats.played) || 0,
+          (result.teams && result.teams.b && result.teams.b.stats && result.teams.b.stats.played) || 0
+        );
+        if (minPlayed < 3) return sendJson(res, 200, { ok: false, error: 'Недостаточно данных для прогноза' });
+        const p = result.prediction || {};
+        const found = result.match && result.match.found;
+        return sendJson(res, 200, {
+          ok: true,
+          homeName: result.match ? result.match.homeName : homeName,
+          awayName: result.match ? result.match.awayName : awayName,
+          found: Boolean(found),
+          date: result.match ? result.match.date : null,
+          outcomes: p.outcomes,
+          totals: p.totals,
+          bothToScore: p.bothToScore,
+          topScores: p.topScores,
+          confidence: p.confidence,
+        });
+      } catch (e) {
+        return sendJson(res, 500, { ok: false, error: e.message });
+      }
+    }
     if (u.pathname === '/api/asset') {
       const name = String(u.searchParams.get('name') || '');
       const allowed = { 'styles.css': 'text/css; charset=utf-8', 'app.js': 'text/javascript; charset=utf-8', 'teams.js': 'text/javascript; charset=utf-8', 'err-handler.js': 'text/javascript; charset=utf-8', 'index.html': 'text/html; charset=utf-8' };
