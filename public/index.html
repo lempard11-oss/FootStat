@@ -4,9 +4,8 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="theme-color" content="#0b1220">
-  <title>Анализ футбольных матчей</title>
-  <link rel="stylesheet" href="/styles.css">
-</head>
+  <title>Аналитика футбола — прогноз на матч</title>
+  </head>
 <body>
   <div id="side-left" class="side-photo left" aria-hidden="true"></div>
   <div id="side-right" class="side-photo right" aria-hidden="true"></div>
@@ -15,13 +14,20 @@
     <div class="container brand">
       <div class="brand-mark" aria-hidden="true">⚽</div>
       <div>
-        <h1>Анализ футбольных матчей</h1>
+        <h1>Аналитика футбола</h1>
         <p>Сравнение двух команд: последние 10 матчей, травмы, форма и прогноз</p>
       </div>
     </div>
   </header>
 
   <main class="container">
+
+    <nav class="tabs" id="tabs" role="tablist" aria-label="Разделы">
+      <button class="tab active" role="tab" data-tab="info" aria-selected="true" id="tab-info">Информация</button>
+      <button class="tab" role="tab" data-tab="bets" aria-selected="false" id="tab-bets">Аналитика ставок</button>
+      <button class="tab" role="tab" data-tab="matches" aria-selected="false" id="tab-matches">Футбольные матчи</button>
+    </nav>
+    <div class="tab-panel active" id="panel-info" role="tabpanel" aria-labelledby="tab-info">
     <section class="card picker" aria-label="Выбор команд">
       <div class="picker-grid">
         <div class="team-pick">
@@ -55,15 +61,68 @@
     <div id="status" class="status" role="status" aria-live="polite"></div>
 
     <div id="results"></div>
+    </div>
+
+    <div class="tab-panel" id="panel-bets" role="tabpanel" aria-labelledby="tab-bets">
+      <section class="card empty-panel"><h2 class="section-title">Аналитика ставок</h2><p class="kv">Раздел пока пуст. Скоро добавим аналитику ставок.</p></section>
+    </div>
+
+    <div class="tab-panel" id="panel-matches" role="tabpanel" aria-labelledby="tab-matches">
+      <section class="card empty-panel"><h2 class="section-title">Футбольные матчи</h2><p class="kv">Раздел пока пуст. Скоро добавим футбольные матчи.</p></section>
+    </div>
   </main>
 
-  <footer class="footer">
+  
+<footer class="footer">
     <div class="container">
       <p>Прогноз носит вероятностный характер и основан на статистике последних матчей. Это не гарантия результата и не финансовая рекомендация.</p>
-      <p>Источники данных: Transfermarkt, TheSportsDB. Приложение работает локально в вашей сети.</p>
+      <p>Источники данных: Transfermarkt, TheSportsDB. Онлайн-версия: footballanalytics.ru · v2026-12-26e · <span id="js-state">JS…</span></p>
     </div>
   </footer>
 
-  <script src="/app.js"></script>
+  
+
+
+  <script>
+  (function () {
+    'use strict';
+    var stateEl = document.getElementById('js-state');
+    function setState(t) { if (stateEl) stateEl.textContent = t; }
+    window.onerror = function (m) { setState('ошибка: ' + m); };
+
+    function getText(name, tries, cb) {
+      tries = tries || 6;
+      var n = 0;
+      function run() {
+        n++;
+        var ctrl = new AbortController();
+        var to = setTimeout(function () { try { ctrl.abort(); } catch (e) {} }, 8000);
+        fetch('/api/asset?name=' + encodeURIComponent(name) + '&t=' + n + '_' + Date.now(), { signal: ctrl.signal, cache: 'no-store' })
+          .then(function (r) { clearTimeout(to); return r.text(); })
+          .then(function (t) { cb(t); })
+          .catch(function () { clearTimeout(to); if (n < tries) setTimeout(run, 200); else cb(null); });
+      }
+      run();
+    }
+    function evalText(t, what) {
+      if (!t) return false;
+      try { new Function(t)(); return true; } catch (e) { setState('ошибка ' + what + ': ' + e.message); return false; }
+    }
+
+    getText('styles.css', 6, function (css) {
+      if (css) { var st = document.createElement('style'); st.textContent = css; document.head.appendChild(st); }
+      getText('err-handler.js', 4, function (e) {
+        evalText(e, 'ошибок');
+        getText('teams.js', 6, function (t) {
+          var ok = evalText(t, 'справочника');
+          setState(typeof window.localTeamSearch === 'function' ? 'поиск: локальный OK' : (ok ? 'справочник без поиска' : 'справочник не загрузился'));
+          getText('app.js', 6, function (a) {
+            if (evalText(a, 'приложения')) setState('поиск: локальный OK');
+          });
+        });
+      });
+    });
+  })();
+  </script>
 </body>
 </html>

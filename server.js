@@ -89,7 +89,7 @@ function serveStatic(res, pathname) {
     res.end('Forbidden');
     return;
   }
-  fs.readFile(filePath, (err, data) => {
+  fs.readFile(filePath, { encoding: 'utf8' }, (err, data) => {
     if (err) {
       res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' });
       res.end('Не найдено');
@@ -125,13 +125,13 @@ async function search(q) {
   }
 }
 
-async function loadTeam(team) {
+async function loadTeam(team, fast) {
   if (team.source === 'tsdb') {
     const data = await tsdb.getTeamData({ id: team.id, name: team.name });
     data.name = team.name;
     return data;
   }
-  const data = await tm.getTeamData({ id: team.id, slug: team.slug });
+  const data = await tm.getTeamData({ id: team.id, slug: team.slug, fast: Boolean(fast) });
   data.name = team.name;
   return data;
 }
@@ -218,7 +218,8 @@ async function analyze(params) {
     throw new Error('Выберите две разные команды');
   }
 
-  const [teamA, teamB] = await Promise.all([loadTeam(teamAReq), loadTeam(teamBReq)]);
+  const fast = params.get('fast') === '1';
+  const [teamA, teamB] = await Promise.all([loadTeam(teamAReq, fast), loadTeam(teamBReq, fast)]);
   if (!teamA.name) teamA.name = teamAReq.name || 'Команда 1';
   if (!teamB.name) teamB.name = teamBReq.name || 'Команда 2';
   teamA.badge = teamAReq.badge || teamA.badge || null;
@@ -447,6 +448,19 @@ const server = http.createServer(async (req, res) => {
     if (u.pathname === '/api/analysis') {
       const result = await analyze(u.searchParams);
       return sendJson(res, 200, result);
+    }
+    if (u.pathname === '/api/asset') {
+      const name = String(u.searchParams.get('name') || '');
+      const allowed = { 'styles.css': 'text/css; charset=utf-8', 'app.js': 'text/javascript; charset=utf-8', 'teams.js': 'text/javascript; charset=utf-8', 'err-handler.js': 'text/javascript; charset=utf-8', 'index.html': 'text/html; charset=utf-8' };
+      if (!allowed[name]) return sendJson(res, 404, { ok: false, error: 'not found' });
+      try {
+        const body = fs.readFileSync(path.join(PUBLIC_DIR, name), 'utf8');
+        res.writeHead(200, { 'Content-Type': allowed[name], 'Cache-Control': 'no-store' });
+        res.end(body);
+        return;
+      } catch (e) {
+        return sendJson(res, 500, { ok: false, error: e.message });
+      }
     }
     if (u.pathname === '/api/health') {
       return sendJson(res, 200, { ok: true, time: new Date().toISOString() });

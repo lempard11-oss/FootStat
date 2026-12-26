@@ -1,6 +1,12 @@
 (function () {
   'use strict';
-
+  // Диагностика: если скрипт выполняется, помечаем body классом js-ok.
+  try { document.body.classList.add('js-ok'); } catch (e) {}
+  try {
+    var jsState = document.getElementById('js-state');
+    if (jsState) jsState.textContent = 'поиск: локальный OK';
+    console.log('[football] script loaded, localTeamSearch=' + (typeof window.localTeamSearch));
+  } catch (e) {}
   var state = { a: null, b: null };
   var inputA = document.getElementById('input-a');
   var inputB = document.getElementById('input-b');
@@ -102,8 +108,8 @@
       '&source=' + encodeURIComponent(src) +
       '&slug=' + encodeURIComponent(team.slug || '') +
       '&id=' + encodeURIComponent(team.id || '');
-    fetch(url)
-      .then(function (r) { return r.json(); })
+    fetchTimeout(url, 12000)
+      .then(readJson)
       .then(function (res) {
         if (!res || !res.ok) throw new Error('no photo data');
         var changed = false;
@@ -139,7 +145,7 @@
 
   function renderDropdown(dd, teams, onPick) {
     if (!teams || !teams.length) {
-      dd.innerHTML = '<div class="dd-empty">Ничего не найдено</div>';
+      dd.innerHTML = '<div class="dd-empty">Ничего не найдено. Попробуйте английское название или латиницу (Arsenal, Chelsea).</div>';
       dd.classList.add('open');
       return;
     }
@@ -161,6 +167,43 @@
     dd.classList.add('open');
   }
 
+  // Таймаут для запросов: чтобы поиск и анализ не «висели» при плохой сети.
+  function fetchTimeout(url, ms) {
+    var ctrl = new AbortController();
+    var timer = setTimeout(function () { try { ctrl.abort(); } catch (e) {} }, ms);
+    return fetch(url, { signal: ctrl.signal }).then(function (r) {
+      clearTimeout(timer);
+      return r;
+    }, function (e) {
+      clearTimeout(timer);
+      throw e;
+    });
+  }
+
+  function readJson(r) {
+    if (!r.ok) throw new Error('Сервер вернул ' + r.status);
+    return r.json().catch(function () { throw new Error('Некорректный ответ сервера'); });
+  }
+
+  // Запрос с повторами: на нестабильном канале соединение может оборваться (ERR_CONNECTION_RESET)
+  // или подвиснуть — тогда повторяем с коротким таймаутом на попытку.
+  function fetchRetry(url, opts) {
+    opts = opts || {};
+    var attempts = opts.attempts || 3;
+    var timeoutMs = opts.timeoutMs || 12000;
+    var n = 0;
+    function attempt() {
+      n++;
+      return fetchTimeout(url, timeoutMs)
+        .then(readJson)
+        .catch(function (err) {
+          if (n < attempts) return new Promise(function (res) { setTimeout(res, 800 * n); }).then(attempt);
+          throw err;
+        });
+    }
+    return attempt();
+  }
+
   function setupPicker(slot, input, dd) {
     var timer = null;
     var seq = 0;
@@ -168,36 +211,61 @@
     function select(team) {
       state[slot] = team;
       renderSelected(slot);
-      loadTeamPhoto(team);
       input.value = '';
       closeDropdown(dd);
+      // Фото/тренер команды (Team-vs-team) — в фоне: не задерживаем ввод и анализ.
+      setTimeout(function () {
+        if (state[slot] === team) loadTeamPhoto(team);
+      }, 600);
+    }
+
+    function fetchRemote(q, mySeq, local, attempt) {
+      attempt = attempt || 0;
+      // Сервер (Transfermarkt) — дополняет локальные подсказки. При ошибке/таймауте
+      // остаются мгновенные локальные результаты, поэтому поиск не «висит».
+      fetchTimeout('/api/search?q=' + encodeURIComponent(q), 5000)
+        .then(readJson)
+        .then(function (res) {
+          if (mySeq !== seq) return;
+          if (!res || !res.ok) return;
+          if (input.value.trim() !== q) return;
+          renderDropdown(dd, window.mergeTeams(local, res.teams || [], 12), select);
+        })
+        .catch(function () {
+          if (mySeq !== seq) return;
+          if (!local.length && attempt < 1) {
+            setTimeout(function () {
+              if (mySeq === seq) fetchRemote(q, mySeq, local, attempt + 1);
+            }, 1200);
+            return;
+          }
+          renderDropdown(dd, local, select);
+        });
     }
 
     input.addEventListener('input', function () {
       clearTimeout(timer);
       var q = input.value.trim();
       if (q.length < 2) {
+        seq++;
         closeDropdown(dd);
         return;
       }
-      dd.innerHTML = '<div class="dd-empty">Поиск…</div>';
-      dd.classList.add('open');
+      // Мгновенные подсказки из локального справочника (без сети).
+      var local = window.localTeamSearch ? window.localTeamSearch(q) : [];
+      if (local.length) {
+        renderDropdown(dd, local, select);
+      } else if (!window.localTeamSearch) {
+        dd.innerHTML = '<div class="dd-empty">Страница устарела — нажмите Ctrl+F5 (обновить страницу).</div>';
+        dd.classList.add('open');
+      } else {
+        dd.innerHTML = '<div class="dd-empty">Ищу команду…</div>';
+        dd.classList.add('open');
+      }
+      var mySeq = ++seq;
       timer = setTimeout(function () {
-        var mySeq = ++seq;
-        fetch('/api/search?q=' + encodeURIComponent(q))
-          .then(function (r) { return r.json(); })
-          .then(function (res) {
-            if (mySeq !== seq) return;
-            if (!res.ok) throw new Error(res.error || 'Ошибка поиска');
-            if (input.value.trim() !== q) return;
-            renderDropdown(dd, res.teams, select);
-          })
-          .catch(function (err) {
-            if (mySeq !== seq) return;
-            dd.innerHTML = '<div class="dd-empty">Ошибка поиска: ' + esc(err.message) + '</div>';
-            dd.classList.add('open');
-          });
-      }, 320);
+        fetchRemote(q, mySeq, local);
+      }, local.length ? 180 : 250);
     });
 
     input.addEventListener('focus', function () {
@@ -215,8 +283,8 @@
     });
   }
 
-  setupPicker('a', inputA, ddA);
-  setupPicker('b', inputB, ddB);
+  try { setupPicker('a', inputA, ddA); } catch (e) { console.error('picker a failed', e); }
+  try { setupPicker('b', inputB, ddB); } catch (e) { console.error('picker b failed', e); }
 
   document.addEventListener('click', function (e) {
     var target = e.target;
@@ -493,6 +561,31 @@
       '<div class="two-col">' + panel(a, 'team-a') + panel(b, 'team-b') + '</div></section>';
   }
 
+  // Быстрый предварительный прогноз: показывается сразу, до загрузки полных данных.
+  function renderFast(resultsEl, data) {
+    var m = data.match;
+    var a = data.teams.a;
+    var b = data.teams.b;
+    var html = '<div class="result-section match-banner">' +
+      '<div class="mb-main"><div class="mb-teams"><div class="mb-team"><span class="mb-logo-wrap">' + (m.homeBadge ? '<img class="mb-logo" src="' + esc(m.homeBadge) + '" alt="">' : '<span class="mb-logo logo-fallback">⚽</span>') + '</span><span class="mb-name">' + esc(m.homeName) + '</span></div>' +
+      '<span class="mb-vs">VS</span>' +
+      '<div class="mb-team"><span class="mb-logo-wrap">' + (m.awayBadge ? '<img class="mb-logo" src="' + esc(m.awayBadge) + '" alt="">' : '<span class="mb-logo logo-fallback">⚽</span>') + '</span><span class="mb-name">' + esc(m.awayName) + '</span></div></div>' +
+      '<div class="m-meta">' + (m.found ? fmtDate(m.date) + (m.competition ? ' · ' + esc(m.competition) : '') : 'Матч в календаре не найден — прогноз условный') + '</div></div>' +
+      '<span class="badge">' + (m.found ? 'Ближайший матч' : 'Календарь не найден') + '</span></div>';
+    var pred = data.prediction;
+    if (pred) {
+      html += '<section class="result-section"><h2 class="section-title">Быстрый прогноз (развёрнутые данные загружаются…)</h2>' +
+        '<div class="card" style="padding:16px">' +
+        '<div class="pred-grid">';
+      ['homeWin', 'draw', 'awayWin'].forEach(function (k) {
+        var x = pred.outcomes[k];
+        html += '<div class="pred-card"><div class="pc-label">' + esc(x.label) + '</div><div class="pc-value">' + esc(x.percent) + '%</div><div class="pc-odds">коэф. <b>' + (x.odds != null ? esc(x.odds) : '—') + '</b></div></div>';
+      });
+      html += '</div><p class="disclaimer">Предварительный расчёт по последним матчам и травмам. Полный анализ (составы, трофеи, слухи, таблицы) загружается дальше.</p></div></section>';
+    }
+    resultsEl.innerHTML = html;
+  }
+
   function renderResults(data) {
     var a = data.teams.a;
     var b = data.teams.b;
@@ -572,8 +665,14 @@
       return;
     }
     analyzeBtn.disabled = true;
-    setStatus('<span class="spinner"></span>Загружаю статистику, составы, травмы, слухи, трофеи и турнирные таблицы. Это может занять 15–30 секунд…', '');
+    setStatus('<span class="spinner"></span>Загружаю данные…', '');
     resultsEl.innerHTML = '';
+
+    var slowTimer = setTimeout(function () {
+      if (analyzeBtn.disabled) {
+        setStatus('<span class="spinner"></span>Всё ещё загружаю данные с Transfermarkt… Если долго нет ответа, проверьте интернет и попробуйте ещё раз.', '');
+      }
+    }, 15000);
 
     var params = new URLSearchParams();
     var prefixes = ['home', 'away'];
@@ -587,20 +686,68 @@
       params.set(p + 'Source', t.source || 'tm');
       params.set(p + 'Badge', t.badge || '');
     }
+    var qs = params.toString();
 
-    fetch('/api/analysis?' + params.toString())
-      .then(function (r) { return r.json(); })
+    // Этап 1: быстрый предварительный прогноз — показываем сразу.
+    fetchRetry('/api/analysis?' + qs + '&fast=1', { attempts: 2, timeoutMs: 12000 })
       .then(function (res) {
-        if (!res.ok) throw new Error(res.error || 'Ошибка анализа');
-        setStatus('');
-        renderResults(res);
-        resultsEl.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        if (res && res.ok) {
+          renderFast(resultsEl, res);
+          resultsEl.scrollIntoView({ behavior: 'smooth', block: 'start' });
+          setStatus('<span class="spinner"></span>Предварительный прогноз готов. Загружаю составы, трофеи, слухи и таблицы… Если долго нет ответа — проверьте интернет.', '');
+        }
+      })
+      .catch(function () { /* переходим к полному запросу */ })
+      .then(function () {
+        // Этап 2: полный анализ.
+        return fetchRetry('/api/analysis?' + qs, { attempts: 3, timeoutMs: 15000 })
+          .then(function (res) {
+            if (!res.ok) throw new Error(res.error || 'Ошибка анализа');
+            setStatus('');
+            renderResults(res);
+            resultsEl.scrollIntoView({ behavior: 'smooth', block: 'start' });
+          });
       })
       .catch(function (err) {
-        setStatus('Не удалось выполнить анализ: ' + esc(err.message) + '. Попробуйте ещё раз — источники иногда ограничивают частые запросы.', 'error');
+        var msg = String((err && err.message) || err || '');
+        if (/abort|timeout|Failed to fetch|NetworkError|network/i.test(msg) || err.name === 'AbortError') {
+          msg = 'сеть не ответила или запрос прервался. Проверьте интернет и попробуйте ещё раз';
+        }
+        setStatus('Не удалось выполнить анализ: ' + esc(msg) + '. Попробуйте ещё раз — источники иногда ограничивают частые запросы.', 'error');
       })
       .finally(function () {
+        clearTimeout(slowTimer);
         analyzeBtn.disabled = false;
       });
   });
+
+  // Вкладки
+  (function setupTabs() {
+    var nav = document.getElementById('tabs');
+    if (!nav) return;
+    var buttons = nav.querySelectorAll('.tab');
+    var panels = document.querySelectorAll('.tab-panel');
+    function activate(name) {
+      for (var i = 0; i < buttons.length; i++) {
+        var b = buttons[i];
+        var on = b.getAttribute('data-tab') === name;
+        b.classList.toggle('active', on);
+        b.setAttribute('aria-selected', on ? 'true' : 'false');
+      }
+      for (var j = 0; j < panels.length; j++) {
+        var p = panels[j];
+        p.classList.toggle('active', p.id === 'panel-' + name);
+      }
+      try { history.replaceState(null, '', '#' + name); } catch (e) {}
+    }
+    for (var k = 0; k < buttons.length; k++) {
+      buttons[k].addEventListener('click', function () {
+        activate(this.getAttribute('data-tab'));
+      });
+    }
+    // Начальная вкладка из hash (если есть)
+    var h = (location.hash || '').replace('#', '');
+    if (h === 'bets' || h === 'matches' || h === 'info') activate(h);
+  })();
+
 })();
