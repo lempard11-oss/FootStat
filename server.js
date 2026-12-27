@@ -8,6 +8,7 @@ const { URL } = require('node:url');
 const tm = require('./lib/transfermarkt');
 const tsdb = require('./lib/thesportsdb');
 const photos = require('./lib/photos');
+const bets = require('./lib/bets');
 const {
   computeTeamStats,
   computePrediction,
@@ -387,6 +388,186 @@ async function analyze(params) {
   };
 }
 
+// ---------- Ежедневная «Аналитика ставок»: прогнозы на сегодня и завтра ----------
+
+function moscowDateUTC(offsetDays = 0) {
+  const now = new Date();
+  const msk = new Date(now.getTime() + 3 * 3600 * 1000);
+  return Date.UTC(msk.getUTCFullYear(), msk.getUTCMonth(), msk.getUTCDate() + offsetDays);
+}
+
+function moscowDateStr(offsetDays = 0) {
+  const ts = moscowDateUTC(offsetDays);
+  const d = new Date(ts);
+  const pad = (n) => String(n).padStart(2, '0');
+  return d.getUTCFullYear() + '-' + pad(d.getUTCMonth() + 1) + '-' + pad(d.getUTCDate());
+}
+
+function ddmmyyyyToISO(s) {
+  const m = String(s || '').match(/^(\d{2})\/(\d{2})\/(\d{4})$/);
+  if (!m) return null;
+  return m[3] + '-' + m[2] + '-' + m[1];
+}
+
+// Строит прогноз для одного матча расписания (только быстрый режим).
+async function predictFixture(f) {
+  const homeId = f.home && f.home.id;
+  const awayId = f.away && f.away.id;
+  if (!homeId || !awayId) return null;
+  const homeSlug = f.home.slug || (await resolveTeamSlug(homeId)) || '';
+  const awaySlug = f.away.slug || (await resolveTeamSlug(awayId)) || '';
+  const params = new URLSearchParams();
+  params.set('homeId', homeId);
+  params.set('homeName', f.home.name || '');
+  params.set('homeSlug', homeSlug);
+  params.set('homeSource', 'tm');
+  params.set('awayId', awayId);
+  params.set('awayName', f.away.name || '');
+  params.set('awaySlug', awaySlug);
+  params.set('awaySource', 'tm');
+  params.set('fast', '1');
+  const res = await analyze(params);
+  const a = (res.teams && res.teams.a && res.teams.a.stats) || {};
+  const b = (res.teams && res.teams.b && res.teams.b.stats) || {};
+  const minPlayed = Math.min(a.played || 0, b.played || 0);
+  if (minPlayed < 3) return null;
+  const p = res.prediction || {};
+  const dateISO = ddmmyyyyToISO(f.originalDate || f.date);
+  if (!dateISO) return null;
+  return {
+    key: String(homeId) + '|' + String(awayId) + '|' + dateISO,
+    date: dateISO,
+    time: f.time || null,
+    competition: f.competition || '',
+    home: { id: String(homeId), slug: homeSlug, name: f.home.name || '' },
+    away: { id: String(awayId), slug: awaySlug, name: f.away.name || '' },
+    pred: {
+      homeWin: p.outcomes && p.outcomes.homeWin ? p.outcomes.homeWin.percent : null,
+      draw: p.outcomes && p.outcomes.draw ? p.outcomes.draw.percent : null,
+      awayWin: p.outcomes && p.outcomes.awayWin ? p.outcomes.awayWin.percent : null,
+      over25: p.totals && p.totals.over25 ? p.totals.over25.percent : null,
+      btts: p.bothToScore && p.bothToScore.yes ? p.bothToScore.yes.percent : null,
+      topScore: p.topScores && p.topScores[0] ? p.topScores[0].score : null,
+    },
+    savedAt: new Date().toISOString(),
+    auto: true,
+    result: null,
+  };
+}
+
+// Догружает результаты для уже прошедших прогнозов (для «Аналитики ставок»).
+async function refreshResults(dateStr) {
+  const day = bets.getDay(dateStr) || [];
+  const todayStr = moscowDateStr(0);
+  if (dateStr > todayStr) return 0;
+  let updated = 0;
+  for (const p of day) {
+    if (p.result && p.result.found) continue;
+    try {
+      const r = await tm.getMatchResult({
+        id: p.home.id,
+        slug: p.home.slug || '',
+        opponentId: p.away.id,
+        opponentName: p.away.name,
+        date: p.date,
+      });
+      if (r) {
+        const homeWin = r.homeScore > r.awayScore;
+        const draw = r.homeScore === r.awayScore;
+        const awayWin = r.awayScore > r.homeScore;
+        bets.updateResult(p.date, p.key, {
+          ok: true,
+          found: true,
+          date: r.date,
+          homeScore: r.homeScore,
+          awayScore: r.awayScore,
+          outcome: homeWin ? 'home' : draw ? 'draw' : 'away',
+          over25: r.homeScore + r.awayScore > 2.5,
+          btts: r.homeScore > 0 && r.awayScore > 0,
+        });
+        updated++;
+      }
+    } catch {
+      /* пропускаем */
+    }
+  }
+  return updated;
+}
+
+// Автозагрузка: прогнозы на сегодня и завтра. Запускается раз в день (и при смене даты).
+let lastAutoRun = null;
+let autoRunning = false;
+
+async function dailyAutoPredict(force = false) {
+  const today = moscowDateStr(0);
+  const tomorrow = moscowDateStr(1);
+  if (!force && lastAutoRun && lastAutoRun.today === today && lastAutoRun.day === today) return;
+  if (autoRunning) return;
+  autoRunning = true;
+  const run = { today, day: today, hasTomorrow: false };
+  try {
+    let fixtures = [];
+    try {
+      fixtures = await tm.getUpcomingFixtures({ limit: 200, includePast: true });
+    } catch {
+      fixtures = [];
+    }
+    // Группируем по дате
+    const byDate = new Map();
+    for (const f of fixtures) {
+      const iso = ddmmyyyyToISO(f.originalDate || f.date);
+      if (!iso) continue;
+      if (iso !== today && iso !== tomorrow) continue;
+      if (!byDate.has(iso)) byDate.set(iso, []);
+      byDate.get(iso).push(f);
+    }
+    // Прогнозы на сегодня (и результате, если уже сыграно) и на завтра
+    // Ограничиваем: не более 15 матчей на дату, чтобы не перегружать Transfermarkt.
+    for (const [dateStr, list] of byDate) {
+      const existing = bets.getDay(dateStr) || [];
+      const haveKeys = new Set(existing.map((x) => x.key));
+      const ranked = list.slice(0, 15);
+      for (const f of ranked) {
+        const homeId = f.home && f.home.id;
+        const awayId = f.away && f.away.id;
+        if (!homeId || !awayId) continue;
+        const key = String(homeId) + '|' + String(awayId) + '|' + dateStr;
+        if (haveKeys.has(key)) continue;
+        try {
+          const p = await predictFixture(f);
+          if (p) bets.addPrediction(p);
+        } catch {
+          /* пропускаем матч */
+        }
+      }
+      await refreshResults(dateStr);
+    }
+    run.hasTomorrow = byDate.has(tomorrow);
+    lastAutoRun = run;
+  } catch (e) {
+    lastAutoRun = run;
+  } finally {
+    autoRunning = false;
+  }
+}
+
+// Планировщик: проверяем каждую минуту, не наступил ли новый день (МСК 00:00)
+let schedulerTimer = null;
+function startScheduler() {
+  if (schedulerTimer) return;
+  const tick = () => {
+    try {
+      const today = moscowDateStr(0);
+      if (!lastAutoRun || lastAutoRun.today !== today) dailyAutoPredict().catch(() => {});
+    } catch {}
+  };
+  schedulerTimer = setInterval(tick, 60 * 1000);
+  try {
+    if (schedulerTimer.unref) schedulerTimer.unref();
+  } catch {}
+  tick();
+}
+
 const server = http.createServer(async (req, res) => {
   try {
     const u = new URL(req.url, 'http://localhost');
@@ -488,6 +669,32 @@ const server = http.createServer(async (req, res) => {
         return sendJson(res, 200, { ok: true, fixtures });
       } catch (e) {
         return sendJson(res, 500, { ok: false, error: 'Не удалось загрузить матчи: ' + e.message });
+      }
+    }
+    if (u.pathname === '/api/bets') {
+      const dateParam = u.searchParams.get('date') || '';
+      const auto = u.searchParams.get('auto') !== '0';
+      try {
+        // при первом обращении/новом дне — догружаем прогнозы на сегодня+завтра
+        if (auto) await dailyAutoPredict().catch(() => {});
+        const dates = bets.listDates();
+        if (dateParam) {
+          // догружаем результаты для запрошенного дня (если он уже прошёл)
+          await refreshResults(dateParam).catch(() => {});
+          return sendJson(res, 200, {
+            ok: true,
+            date: dateParam,
+            dates,
+            predictions: bets.getDay(dateParam),
+          });
+        }
+        return sendJson(res, 200, {
+          ok: true,
+          dates,
+          predictions: bets.allPredictions(),
+        });
+      } catch (e) {
+        return sendJson(res, 500, { ok: false, error: e.message });
       }
     }
     if (u.pathname === '/api/result') {
@@ -615,6 +822,7 @@ if (require.main === module) {
       console.log('  В локальной сети:    http://' + ip + ':' + PORT);
     }
     console.log('Для доступа с телефона/планшета/другого ПК откройте адрес из локальной сети (устройства должны быть в одной Wi-Fi/сети).');
+    startScheduler();
   });
 }
 
