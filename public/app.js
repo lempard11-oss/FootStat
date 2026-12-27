@@ -793,81 +793,169 @@
     return hits;
   }
 
+﻿  // ---------- «Аналитика ставок»: ежедневные прогнозы сайта + выпадающий список дат ----------
+  var betsState = { dates: [], date: '', serverList: [], loading: false, loadedOnce: false };
+
+  function loadServerBets(dateStr, cb) {
+    var url = '/api/bets' + (dateStr ? ('?date=' + encodeURIComponent(dateStr)) : '');
+    fetchTimeout(url, 30000).then(readJson).then(function (r) {
+      if (r && r.ok) {
+        betsState.dates = r.dates || [];
+        if (r.date) betsState.date = r.date;
+        else if (!betsState.date && betsState.dates.length) betsState.date = betsState.dates[0];
+        betsState.serverList = r.predictions || [];
+        if (cb) cb(true);
+      } else if (cb) cb(false);
+    }).catch(function () { if (cb) cb(false); });
+  }
+
   function renderBets() {
     var host = document.getElementById('panel-bets');
     if (!host) return;
-    var list = loadPredictions();
-    list.sort(function (a, b) { return (a.date < b.date ? 1 : a.date > b.date ? -1 : 0); });
     var today = moscowTodayStr();
-    var summary = { total: 0, resolved: 0, outcomeHit: 0, overHit: 0, overTotal: 0, bttsHit: 0, bttsTotal: 0, allHit: 0, allTotal: 0 };
-    var rows = '';
-    for (var i = 0; i < list.length; i++) {
-      var p = list[i];
-      summary.total++;
-      var isPast = p.date <= today;
-      var pred = p.pred || {};
-      var predText = (pred.homeWin != null ? (p.home.name + ' ' + pred.homeWin + '% / Н ' + pred.draw + '% / ' + p.away.name + ' ' + pred.awayWin + '%') : '') +
-        (pred.over25 != null ? ' · ТБ2.5 ' + pred.over25 + '%' : '') +
-        (pred.btts != null ? ' · ОЗ ' + pred.btts + '%' : '');
-      var resText = '';
-      var hitsHtml = '';
-      if (p.result && p.result.found) {
-        resText = p.result.homeScore + ':' + p.result.awayScore;
-        var hits = predictionHits(p);
-        summary.resolved++;
-        hits.forEach(function (h) {
-          if (h.name === 'Исход') { if (h.hit) summary.outcomeHit++; }
-          if (h.name === 'Тотал 2.5') { summary.overTotal++; if (h.hit) summary.overHit++; }
-          if (h.name === 'Обе забьют') { summary.bttsTotal++; if (h.hit) summary.bttsHit++; }
-          summary.allTotal++; if (h.hit) summary.allHit++;
-          hitsHtml += '<span class="hit-chip ' + (h.hit ? 'hit' : 'miss') + '">' + esc(h.name) + ': ' + esc(h.pick) + ' — ' + (h.hit ? '✓' : '✗') + ' (' + esc(h.prob) + '%)</span>';
-        });
-      } else if (isPast) {
-        resText = 'нет результата';
-      } else {
-        resText = 'ожидает';
-      }
-      rows += '<div class="bet-row">' +
-        '<div class="bet-head"><b>' + esc(p.date) + '</b> — ' + esc(p.home.name) + ' vs ' + esc(p.away.name) + (p.competition ? ' · ' + esc(p.competition) : '') + ' <span class="badge bet-res">' + esc(resText) + '</span></div>' +
-        '<div class="bet-pred">Прогноз: ' + esc(predText) + '</div>' +
-        (hitsHtml ? '<div class="bet-hits">' + hitsHtml + '</div>' : '') +
-        '</div>';
-    }
-    function pctStr(n, d) { return d ? Math.round((n / d) * 100) + '%' : '—'; }
-    var card = '<section class="card empty-panel">' +
-      '<h2 class="section-title">Аналитика ставок</h2>' +
-      '<p class="kv">Статистика ваших прогнозов против реальных результатов. Прогнозы добавляются автоматически, когда вы делаете анализ.</p>' +
-      '<div class="bets-summary">' +
-      '<span>Всего прогнозов: <b>' + summary.total + '</b></span>' +
-      '<span>С результатом: <b>' + summary.resolved + '</b></span>' +
-      '<span>Исход: <b>' + pctStr(summary.outcomeHit, summary.resolved) + '</b></span>' +
-      '<span>Тотал 2.5: <b>' + pctStr(summary.overHit, summary.overTotal) + '</b></span>' +
-      '<span>Обе забьют: <b>' + pctStr(summary.bttsHit, summary.bttsTotal) + '</b></span>' +
-      '<span>Все попадания: <b>' + pctStr(summary.allHit, summary.allTotal) + '</b></span>' +
-      '</div>' +
-      (rows || '<p class="kv">Пока нет прогнозов. Откройте вкладку «Информация», выберите две команды и нажмите «Анализировать».</p>') +
-      '</section>';
-    host.innerHTML = card;
+    var sel = betsState.date || (betsState.dates[0] || today);
 
-    // fetch results for past predictions lacking result
-    for (var j = 0; j < list.length; j++) {
-      (function (p) {
-        if (p.result || p.date > today) return;
-        var url = '/api/result?id=' + encodeURIComponent(p.home.id) + '&slug=' + encodeURIComponent(p.home.slug || '') +
-          '&opponentId=' + encodeURIComponent(p.away.id) + '&opponentName=' + encodeURIComponent(p.away.name) + '&date=' + encodeURIComponent(p.date);
-        fetchTimeout(url, 15000).then(readJson).then(function (r) {
-          if (r && r.ok && r.found) {
-            p.result = r;
+    function build(list) {
+      list.sort(function (a, b) { return (a.date < b.date ? 1 : a.date > b.date ? -1 : 0); });
+      var summary = { total: 0, resolved: 0, outcomeHit: 0, overHit: 0, overTotal: 0, bttsHit: 0, bttsTotal: 0, allHit: 0, allTotal: 0 };
+      var rows = '';
+      for (var i = 0; i < list.length; i++) {
+        var p = list[i];
+        summary.total++;
+        var isPast = p.date < today;
+        var pred = p.pred || {};
+        var predText = (pred.homeWin != null ? (p.home.name + ' ' + pred.homeWin + '% / Н ' + pred.draw + '% / ' + p.away.name + ' ' + pred.awayWin + '%') : '') +
+          (pred.over25 != null ? ' · ТБ2.5 ' + pred.over25 + '%' : '') +
+          (pred.btts != null ? ' · ОЗ ' + pred.btts + '%' : '');
+        var resText = '';
+        var hitsHtml = '';
+        if (p.result && p.result.found) {
+          resText = p.result.homeScore + ':' + p.result.awayScore;
+          var hits = predictionHits(p);
+          summary.resolved++;
+          hits.forEach(function (h) {
+            if (h.name === 'Исход') { if (h.hit) summary.outcomeHit++; }
+            if (h.name === 'Тотал 2.5') { summary.overTotal++; if (h.hit) summary.overHit++; }
+            if (h.name === 'Обе забьют') { summary.bttsTotal++; if (h.hit) summary.bttsHit++; }
+            summary.allTotal++; if (h.hit) summary.allHit++;
+            hitsHtml += '<span class="hit-chip ' + (h.hit ? 'hit' : 'miss') + '">' + esc(h.name) + ': ' + esc(h.pick) + ' — ' + (h.hit ? '✓' : '✗') + ' (' + esc(h.prob) + '%)</span>';
+          });
+        } else if (isPast) {
+          resText = 'нет результата';
+        } else {
+          resText = 'ожидает';
+        }
+        rows += '<div class="bet-row">' +
+          '<div class="bet-head"><b>' + esc(p.date) + '</b> — ' + esc(p.home.name) + ' vs ' + esc(p.away.name) + (p.competition ? ' · ' + esc(p.competition) : '') + ' <span class="badge bet-res">' + esc(resText) + '</span></div>' +
+          '<div class="bet-pred">Прогноз: ' + esc(predText) + '</div>' +
+          (hitsHtml ? '<div class="bet-hits">' + hitsHtml + '</div>' : '') +
+          '</div>';
+      }
+      function pctStr(n, d) { return d ? Math.round((n / d) * 100) + '%' : '—'; }
+
+      var opts = '';
+      var dd = betsState.dates.slice();
+      if (sel && dd.indexOf(sel) < 0) dd.unshift(sel);
+      dd.forEach(function (d) {
+        opts += '<option value="' + esc(d) + '"' + (d === sel ? ' selected' : '') + '>' + esc(fmtDateShort(d)) + '</option>';
+      });
+
+      var card = '<section class="card empty-panel">' +
+        '<h2 class="section-title">Аналитика ставок</h2>' +
+        '<p class="kv">Прогнозы на каждый день создаются автоматически (сегодня и завтра). Прошедшие матчи сохраняются с результатами и статистикой попаданий.</p>' +
+        '<div class="fx-filters">' +
+        '<label class="kv" for="bets-date">Дата:</label>' +
+        '<select id="bets-date" class="fx-input fx-select">' + opts + '</select>' +
+        '</div>' +
+        '<div class="bets-summary">' +
+        '<span>Всего прогнозов: <b>' + summary.total + '</b></span>' +
+        '<span>С результатом: <b>' + summary.resolved + '</b></span>' +
+        '<span>Исход: <b>' + pctStr(summary.outcomeHit, summary.resolved) + '</b></span>' +
+        '<span>Тотал 2.5: <b>' + pctStr(summary.overHit, summary.overTotal) + '</b></span>' +
+        '<span>Обе забьют: <b>' + pctStr(summary.bttsHit, summary.bttsTotal) + '</b></span>' +
+        '<span>Все попадания: <b>' + pctStr(summary.allHit, summary.allTotal) + '</b></span>' +
+        '</div>' +
+        (rows || '<p class="kv">На эту дату прогнозов пока нет. Выберите другую дату или откройте вкладку «Информация».</p>') +
+        '</section>';
+      host.innerHTML = card;
+
+      var dateSel = host.querySelector('#bets-date');
+      if (dateSel) dateSel.addEventListener('change', function () {
+        betsState.date = this.value;
+        loadServerBets(betsState.date, function () {
+          var list = betsState.serverList.slice();
+          renderBetsFromServer(list);
+        });
+      });
+
+      // показать локальные (сделанные вручную) прогнозы, которых нет в серверном списке
+      // сервер отвечает за автопрогнозы; локальные объединены в list до вызова build()
+    }
+
+    function renderBetsFromServer(serverList) {
+      var merged = mergeBetsLists(loadPredictions(), serverList);
+      build(merged);
+      fetchMissingResults(merged);
+    }
+
+    if (!betsState.loadedOnce) {
+      betsState.loadedOnce = true;
+      loadServerBets(betsState.date, function () {
+        var merged = mergeBetsLists(loadPredictions(), betsState.serverList);
+        build(merged);
+        fetchMissingResults(merged);
+      });
+    } else {
+      var merged = mergeBetsLists(loadPredictions(), betsState.serverList);
+      build(merged);
+    }
+  }
+
+  function mergeBetsLists(localList, serverList) {
+    var byKey = {};
+    var out = [];
+    (localList || []).forEach(function (p) { if (p && p.key) { byKey[p.key] = p; out.push(p); } });
+    (serverList || []).forEach(function (p) {
+      if (!p || !p.key) return;
+      if (byKey[p.key]) {
+        // сервер может дать результат, локально результат мог отсутствовать
+        if (p.result && p.result.found && !(byKey[p.key].result && byKey[p.key].result.found)) byKey[p.key].result = p.result;
+      } else {
+        byKey[p.key] = p; out.push(p);
+      }
+    });
+    return out;
+  }
+
+  function fetchMissingResults(list) {
+    var today = moscowTodayStr();
+    var changed = false;
+    list.forEach(function (p, i) {
+      if (!p || !p.date || !p.home || !p.away) return;
+      if (p.result && p.result.found) return;
+      if (p.date >= today) return;
+      var url = '/api/result?id=' + encodeURIComponent(p.home.id) + '&slug=' + encodeURIComponent(p.home.slug || '') +
+        '&opponentId=' + encodeURIComponent(p.away.id) + '&opponentName=' + encodeURIComponent(p.away.name) + '&date=' + encodeURIComponent(p.date);
+      fetchTimeout(url, 15000).then(readJson).then(function (r) {
+        if (r && r.ok && r.found) {
+          p.result = r;
+          if (!p._local) {
             var all = loadPredictions();
             for (var k = 0; k < all.length; k++) { if (all[k].key === p.key) { all[k].result = r; break; } }
             storePredictions(all);
-            if (!renderBets._busy) { renderBets._busy = true; setTimeout(function () { renderBets._busy = false; try { renderBets(); } catch (e) {} }, 50); }
           }
-        }).catch(function () {});
-      })(list[j]);
-    }
+          if (!renderBets._busy) { renderBets._busy = true; setTimeout(function () { renderBets._busy = false; try { renderBets(); } catch (e) {} }, 50); }
+        }
+      }).catch(function () {});
+    });
   }
-  var renderBetsOnce = false;
+
+  function fmtDateShort(iso) {
+    var m = String(iso || '').match(/^(\d{4})-(\d{2})-(\d{2})$/);
+    if (!m) return iso;
+    return m[3] + '.' + m[2] + '.' + m[1];
+  }
+
 
   // Вкладка «Футбольные матчи»: ближайшие матчи с расписанием + фильтры
   var fixturesAll = null;
