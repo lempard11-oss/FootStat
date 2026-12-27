@@ -1311,7 +1311,6 @@
   function ensureNotifyUi() {
     var host = document.getElementById('panel-info');
     if (!host || document.getElementById('notify-row')) return;
-    if (!notifSupported()) return;
     var row = document.createElement('div');
     row.className = 'notify-row';
     row.id = 'notify-row';
@@ -1328,7 +1327,12 @@
   function updateNotifyBtn() {
     var btn = document.getElementById('notify-enable');
     if (!btn) return;
-    if (notifSupported() && Notification.permission === 'granted') {
+    if (!notifSupported()) {
+      btn.textContent = 'Уведомления не поддерживаются браузером';
+      btn.disabled = true;
+      return;
+    }
+    if (Notification.permission === 'granted') {
       btn.textContent = 'Уведомления включены ✓';
       btn.disabled = true;
     } else if (notifSupported() && Notification.permission === 'denied') {
