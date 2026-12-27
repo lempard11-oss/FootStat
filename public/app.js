@@ -361,6 +361,79 @@
     return '<div class="panel ' + cls + '"><h3>' + title + '</h3><ul class="list">' + items + '</ul></div>';
   }
 
+  // Топ игроков по стоимости состава
+  function renderTopPlayers(a, b) {
+    function panel(team, cls) {
+      var sq = team.squad;
+      if (!sq || !sq.players || !sq.players.length) {
+        return '<div class="panel ' + cls + '"><h3>' + esc(team.name) + '</h3><p class="kv">Нет данных о составе.</p></div>';
+      }
+      var players = sq.players.slice().sort(function (x, y) { return (y.marketValueM || 0) - (x.marketValueM || 0); }).slice(0, 5);
+      var items = players.map(function (p, i) {
+        return '<div class="squad-row"><span class="squad-num">' + (i + 1) + '</span><span>' + esc(p.name) +
+          ' <span class="kv">' + esc(p.position || '') + '</span></span><span class="squad-val">' + esc(p.marketValueText || (p.marketValueM != null ? p.marketValueM + ' млн €' : '—')) + '</span></div>';
+      }).join('');
+      return '<div class="panel ' + cls + '"><h3>' + esc(team.name) + '</h3>' + items + '</div>';
+    }
+    return '<section class="result-section"><h2 class="section-title">Топ игроков (по стоимости)</h2>' +
+      '<div class="two-col">' + panel(a, 'team-a') + panel(b, 'team-b') + '</div></section>';
+  }
+
+  // Сезонная статистика (дома/в гостях, голы за/против)
+  function renderSeasonStats(a, b) {
+    function panel(team, cls) {
+      var s = team.stats || {};
+      var rows = [
+        ['Матчей', s.played],
+        ['В / Н / П', (s.wins || 0) + ' / ' + (s.draws || 0) + ' / ' + (s.losses || 0)],
+        ['Голы', (s.goalsFor || 0) + ' : ' + (s.goalsAgainst || 0)],
+        ['Дома (очки за игру)', s.homePpg != null ? round1(s.homePpg) : '—'],
+        ['В гостях (очки за игру)', s.awayPpg != null ? round1(s.awayPpg) : '—'],
+        ['Обе забьют', s.bttsPct != null ? Math.round(s.bttsPct) + '%' : '—'],
+        ['Тотал 2.5+', s.over25Pct != null ? Math.round(s.over25Pct) + '%' : '—'],
+        ['Сухие матчи', s.cleanSheetPct != null ? Math.round(s.cleanSheetPct) + '%' : '—']
+      ];
+      var html = '<div class="panel ' + cls + '"><h3>' + esc(team.name) + '</h3>';
+      rows.forEach(function (r) {
+        html += '<div class="mini-row"><span>' + esc(r[0]) + '</span><b>' + esc(r[1] == null ? '—' : r[1]) + '</b></div>';
+      });
+      return html + '</div>';
+    }
+    return '<section class="result-section"><h2 class="section-title">Сезонная статистика</h2>' +
+      '<div class="two-col">' + panel(a, 'team-a') + panel(b, 'team-b') + '</div></section>';
+  }
+
+  // Подробная H2H (последние очные матчи)
+  function renderH2H(h2h, a, b) {
+    var h = h2h || {};
+    if (!h.played) return '';
+    var rows = (h.matches || []).slice(0, 6).map(function (m) {
+      return '<div class="mini-row"><span>' + esc(fmtDate(m.date)) + ' · ' + esc(m.competition || '') + '</span>' +
+        '<b>' + esc(m.score || '') + '</b></div>';
+    }).join('');
+    return '<section class="result-section"><h2 class="section-title">Очные встречи</h2>' +
+      '<div class="kv">' + esc(a.name) + ' ' + esc(h.aWins) + ' В · ' + esc(h.draws) + ' Н · ' + esc(h.bWins) + ' П (в выборке)</div>' +
+      rows + '</section>';
+  }
+
+  // Ключевые игроки (травмы с влиянием)
+  function renderKeyInjuries(a, b) {
+    function panel(team, cls) {
+      var list = team.injuries || [];
+      var items = list.map(function (p) {
+        return '<li class="match-list"><div class="ml-main"><span class="ml-opp">' + esc(p.name) + '</span>' +
+          '<span class="ml-meta">' + esc(p.position || '') + ' · ' + esc(p.injury || 'травма') + '</span></div>' +
+          '<div class="ml-side"><span class="meta">' + esc(p.marketValueText || (p.marketValueM != null ? p.marketValueM + ' млн €' : '')) + '</span></div></li>';
+      }).join('');
+      return '<div class="panel ' + cls + '"><h3>' + esc(team.name) + ' — выбывшие</h3>' +
+        (items ? '<ul class="list">' + items + '</ul>' : '<p class="kv">Никто не выбыл.</p>') + '</div>';
+    }
+    return '<section class="result-section"><h2 class="section-title">Ключевые игроки и травмы</h2>' +
+      '<div class="two-col">' + panel(a, 'team-a') + panel(b, 'team-b') + '</div></section>';
+  }
+
+  function round1(x) { return Math.round(x * 10) / 10; }
+
   function renderPrediction(pred) {
     var o = pred.outcomes;
     var keys = ['homeWin', 'draw', 'awayWin'];
@@ -648,6 +721,10 @@
 
     html += renderNextMatches(a, b);
     html += renderLeagueTable(a, b);
+    html += renderH2H(data.h2h, a, b);
+    html += renderSeasonStats(a, b);
+    html += renderTopPlayers(a, b);
+    html += renderKeyInjuries(a, b);
 
     var warnings = (data.meta && data.meta.warnings) || [];
     if (warnings.length) {
@@ -896,6 +973,38 @@
     return html;
   }
 
+  function buildBetsAccuracyByLeague(list) {
+    var byLeague = {};
+    (list || []).forEach(function (p) {
+      if (!p || !p.date) return;
+      var lg = p.competition || 'Другое';
+      var d = byLeague[lg] || (byLeague[lg] = { league: lg, resolved: 0, outcomeHit: 0, overTotal: 0, overHit: 0, bttsTotal: 0, bttsHit: 0 });
+      if (p.result && p.result.found) {
+        d.resolved++;
+        var hits = predictionHits(p);
+        hits.forEach(function (h) {
+          if (h.name === 'Исход') { if (h.hit) d.outcomeHit++; }
+          if (h.name === 'Тотал 2.5') { d.overTotal++; if (h.hit) d.overHit++; }
+          if (h.name === 'Обе забьют') { d.bttsTotal++; if (h.hit) d.bttsHit++; }
+        });
+      }
+    });
+    var rows = Object.keys(byLeague).map(function (k) { return byLeague[k]; })
+      .filter(function (d) { return d.resolved > 0; })
+      .sort(function (x, y) { return y.resolved - x.resolved; });
+    if (!rows.length) return '';
+    var html = '<div class="bets-history"><h3 class="section-title">Точность по лигам</h3><div class="table-wrap"><table class="compare"><thead><tr>' +
+      '<th>Лига</th><th>С рез.</th><th>Исход</th><th>ТБ2.5</th><th>ОЗ</th></tr></thead><tbody>';
+    rows.forEach(function (d) {
+      html += '<tr><td class="tl">' + esc(d.league) + '</td><td>' + esc(d.resolved) + '</td>' +
+        '<td>' + (d.resolved ? Math.round((d.outcomeHit / d.resolved) * 100) + '%' : '—') + '</td>' +
+        '<td>' + (d.overTotal ? Math.round((d.overHit / d.overTotal) * 100) + '%' : '—') + '</td>' +
+        '<td>' + (d.bttsTotal ? Math.round((d.bttsHit / d.bttsTotal) * 100) + '%' : '—') + '</td></tr>';
+    });
+    html += '</tbody></table></div></div>';
+    return html;
+  }
+
   function buildBetsHistory(currentSel) {
     var all = mergeBetsLists(loadPredictions(), fixturesStatsSource()).concat();
     var stats = betsPerDateStats(all);
@@ -996,6 +1105,7 @@
         buildBetsInsights(list, sel) +
         (rows || '<p class="kv">На эту дату прогнозов пока нет. Выберите другую дату или откройте вкладку «Информация».</p>') +
         buildBetsHistory(sel) +
+        buildBetsAccuracyByLeague(list) +
         '</section>';
       host.innerHTML = card;
 
@@ -1079,7 +1189,7 @@
 
   // Вкладка «Футбольные матчи»: ближайшие матчи с расписанием + фильтры
   var fixturesAll = null;
-  var fixturesFilter = { period: 'week', league: '', team: '' };
+  var fixturesFilter = { period: 'week', league: '', team: '', confident: false };
   var fixturesPreds = null;      // key -> pred, из /api/bets
   var fixturesPredsLoading = false;
 
@@ -1104,6 +1214,14 @@
     if (fixturesFilter.period === 'tomorrow' && ts !== todayUTC + 86400000) return false;
     if (fixturesFilter.period === 'week' && (ts < todayUTC || ts > todayUTC + 6 * 86400000)) return false;
     if (fixturesFilter.period === 'past' && (!isPlayed || ts > todayUTC || ts < todayUTC - 7 * 86400000)) return false;
+    if (fixturesFilter.confident) {
+      var isoC = ddmmyyyyToISOStore(f.originalDate || f.date);
+      var keyC = String(f.home && f.home.id) + '|' + String(f.away && f.away.id) + '|' + isoC;
+      var predC = fixturesPreds && fixturesPreds[keyC];
+      if (!predC) return false;
+      var maxC = Math.max(predC.homeWin || 0, predC.draw || 0, predC.awayWin || 0);
+      if (maxC < 60) return false;
+    }
     if (fixturesFilter.league && (f.competition || '') !== fixturesFilter.league) return false;
     if (fixturesFilter.team) {
       var raw = String(fixturesFilter.team).trim();
@@ -1220,6 +1338,7 @@
       '<button type="button" class="fx-period active" data-period="week">Неделя</button>' +
       '<button type="button" class="fx-period" data-period="past">Прошедшие</button>' +
       '</div>' +
+      '<label class="fx-conf-label"><input type="checkbox" id="fx-confident"> Только уверенные (60%+)</label>' +
       '<input type="search" id="fx-team" class="fx-input" placeholder="Команда (например: Арсенал)" autocomplete="off">' +
       '<select id="fx-league" class="fx-input fx-select"><option value="">Все лиги</option></select>' +
       '</div>' +
@@ -1235,6 +1354,8 @@
         renderFixtures();
       });
     }
+    var confInput = host.querySelector('#fx-confident');
+    if (confInput) confInput.addEventListener('change', function () { fixturesFilter.confident = this.checked; renderFixtures(); });
     var teamInput = host.querySelector('#fx-team');
     if (teamInput) teamInput.addEventListener('input', function () { fixturesFilter.team = this.value; renderFixtures(); });
     var leagueSel = host.querySelector('#fx-league');
@@ -1291,6 +1412,38 @@
       .catch(function (err) {
         if (status) status.textContent = 'Не удалось загрузить матчи: ' + esc(err.message);
       });
+  }
+
+  // ---------- «Топ-3 матча дня» на вкладке «Информация» ----------
+  function renderTopOfDay() {
+    var host = document.getElementById('top-day');
+    if (!host) return;
+    if (host._loaded) return;
+    host._loaded = true;
+    var td = moscowTodayStr();
+    fetchTimeout('/api/bets', 30000).then(readJson).then(function (r) {
+      if (!r || !r.ok) throw new Error('нет данных');
+      var list = (r.predictions || []).filter(function (p) { return p.date === td && p.pred; });
+      if (!list.length) { host.innerHTML = '<p class="kv">На сегодня прогнозов пока нет.</p>'; return; }
+      // сортируем по уверенности (максимальная вероятность исхода)
+      list.forEach(function (p) {
+        var pr = p.pred || {};
+        p._conf = Math.max(pr.homeWin || 0, pr.draw || 0, pr.awayWin || 0);
+      });
+      list.sort(function (x, y) { return y._conf - x._conf; });
+      var top = list.slice(0, 3);
+      var html = '<div class="top-day-title">Топ-3 матча дня</div>';
+      top.forEach(function (p) {
+        var pr = p.pred || {};
+        html += '<div class="top-day-row"><span class="td-time">' + esc(p.time || '') + '</span>' +
+          '<span class="td-match"><b>' + esc(p.home.name) + '</b> vs <b>' + esc(p.away.name) + '</b>' +
+          ' <span class="kv">' + esc(p.competition || '') + '</span></span>' +
+          '<span class="td-pred">П1 ' + esc(pr.homeWin) + '% / Н ' + esc(pr.draw) + '% / П2 ' + esc(pr.awayWin) + '%</span></div>';
+      });
+      host.innerHTML = html;
+    }).catch(function () {
+      host.innerHTML = '<p class="kv">Не удалось загрузить прогнозы на день.</p>';
+    });
   }
 
   // ---------- Уведомления: за 15 минут до матча + о готовности прогнозов ----------
@@ -1403,6 +1556,81 @@
     sendNotify('Прогнозы на сегодня готовы', 'Матчи: ' + (dates && dates.length ? dates.map(fmtDateShort).join(', ') : td), 'preds-' + td);
   }
 
+  // ---------- Вкладка «Турниры»: таблица лиги + бомбардиры ----------
+  var LEAGUES = [
+    { code: 'GB1', name: 'Premier League' },
+    { code: 'ES1', name: 'LaLiga' },
+    { code: 'L1', name: 'Bundesliga' },
+    { code: 'IT1', name: 'Serie A' },
+    { code: 'FR1', name: 'Ligue 1' },
+    { code: 'CL', name: 'Champions League' }
+  ];
+  var leagueCache = {};
+
+  function initLeaguesUi() {
+    var sel = document.getElementById('league-select');
+    if (!sel || sel._filled) return;
+    sel._filled = true;
+    LEAGUES.forEach(function (lg) {
+      var o = document.createElement('option');
+      o.value = lg.code; o.textContent = lg.name;
+      sel.appendChild(o);
+    });
+    sel.addEventListener('change', function () { loadLeague(this.value); });
+    loadLeague(sel.value || 'GB1');
+  }
+
+  function loadLeague(code) {
+    var status = document.getElementById('league-status');
+    var body = document.getElementById('league-body');
+    if (!body) return;
+    if (leagueCache[code]) { renderLeague(code); return; }
+    if (status) status.textContent = 'Загружаю…';
+    fetchTimeout('/api/league?code=' + encodeURIComponent(code), 40000).then(readJson).then(function (r) {
+      if (!r || !r.ok) throw new Error((r && r.error) || 'Ошибка');
+      leagueCache[code] = r;
+      renderLeague(code);
+    }).catch(function (e) {
+      if (status) status.textContent = 'Не удалось загрузить: ' + (e && e.message ? e.message : e);
+    });
+  }
+
+  function renderLeague(code) {
+    var data = leagueCache[code];
+    var body = document.getElementById('league-body');
+    var status = document.getElementById('league-status');
+    if (!data || !body) return;
+    if (status) status.textContent = data.league && data.league.name ? data.league.name : '';
+    var table = data.table || [];
+    var scorers = data.scorers || [];
+    var html = '';
+
+    html += '<h3 class="section-title">Таблица</h3><div class="table-wrap"><table class="league-table"><thead><tr>' +
+      '<th>#</th><th class="tl">Команда</th><th>И</th><th>В</th><th>Н</th><th>П</th><th>Голы</th><th>±</th><th>О</th>' +
+      '</tr></thead><tbody>';
+    table.forEach(function (r) {
+      html += '<tr><td>' + esc(r.rank) + '</td><td class="tl">' + esc(r.team) + '</td>' +
+        '<td>' + esc(r.played) + '</td><td>' + esc(r.wins) + '</td><td>' + esc(r.draws) + '</td><td>' + esc(r.losses) + '</td>' +
+        '<td>' + esc(r.goals) + '</td><td>' + esc(r.diff) + '</td><td><b>' + esc(r.points) + '</b></td></tr>';
+    });
+    html += '</tbody></table></div>';
+
+    html += '<h3 class="section-title" style="margin-top:16px">Лучшие бомбардиры</h3>';
+    if (scorers.length) {
+      html += '<div class="table-wrap"><table class="league-table"><thead><tr>' +
+        '<th>#</th><th class="tl">Игрок</th><th class="tl">Клуб</th><th>Матчи</th><th>Голы</th>' +
+        '</tr></thead><tbody>';
+      scorers.slice(0, 15).forEach(function (s, i) {
+        html += '<tr><td>' + (i + 1) + '</td><td class="tl">' + esc(s.name) + (s.position ? ' <span class="kv">' + esc(s.position) + '</span>' : '') + '</td>' +
+          '<td class="tl">' + esc(s.club ? s.club.name : '—') + '</td><td>' + esc(s.appearances != null ? s.appearances : '—') + '</td><td><b>' + esc(s.goals) + '</b></td></tr>';
+      });
+      html += '</tbody></table></div>';
+    } else {
+      html += '<p class="kv">Данные о бомбардирах недоступны.</p>';
+    }
+    body.innerHTML = html;
+  }
+
   // Вкладки
   (function setupTabs() {
     var nav = document.getElementById('tabs');
@@ -1423,6 +1651,7 @@
       try { history.replaceState(null, '', '#' + name); } catch (e) {}
       if (name === 'matches') loadFixtures();
       if (name === 'bets') renderBets();
+      if (name === 'leagues') initLeaguesUi();
     }
     for (var k = 0; k < buttons.length; k++) {
       buttons[k].addEventListener('click', function () {
@@ -1431,11 +1660,12 @@
     }
     // Начальная вкладка из hash (если есть)
     var h = (location.hash || '').replace('#', '');
-    if (h === 'bets' || h === 'matches' || h === 'info' || h === 'help') activate(h);
+    if (h === 'bets' || h === 'matches' || h === 'info' || h === 'help' || h === 'leagues') activate(h);
   })();
 
   // Уведомления: кнопка на вкладке «Информация» и таймер проверки матчей
   try { ensureNotifyUi(); } catch (e) {}
+  try { renderTopOfDay(); } catch (e) {}
   try { if (notifSupported() && Notification.permission === 'granted') startNotifyTimer(); } catch (e) {}
 
 })();

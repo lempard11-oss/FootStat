@@ -26,9 +26,11 @@
       <button class="tab active" role="tab" data-tab="info" aria-selected="true" id="tab-info">Информация</button>
       <button class="tab" role="tab" data-tab="bets" aria-selected="false" id="tab-bets">Аналитика ставок</button>
       <button class="tab" role="tab" data-tab="matches" aria-selected="false" id="tab-matches">Футбольные матчи</button>
+      <button class="tab" role="tab" data-tab="leagues" aria-selected="false" id="tab-leagues">Турниры</button>
       <button class="tab" role="tab" data-tab="help" aria-selected="false" id="tab-help">Справка</button>
     </nav>
     <div class="tab-panel active" id="panel-info" role="tabpanel" aria-labelledby="tab-info">
+    <div id="top-day" class="top-day"></div>
     <section class="card picker" aria-label="Выбор команд">
       <div class="picker-grid">
         <div class="team-pick">
@@ -72,6 +74,18 @@
       <section class="card empty-panel"><h2 class="section-title">Футбольные матчи</h2><p class="kv">Раздел пока пуст. Скоро добавим футбольные матчи.</p></section>
     </div>
 
+    <div class="tab-panel" id="panel-leagues" role="tabpanel" aria-labelledby="tab-leagues">
+      <section class="card empty-panel">
+        <h2 class="section-title">Турниры</h2>
+        <p class="kv">Таблица лиги и лучшие бомбардиры. Выберите лигу.</p>
+        <div class="fx-filters">
+          <select id="league-select" class="fx-input fx-select"></select>
+          <span id="league-status" class="kv"></span>
+        </div>
+        <div id="league-body"></div>
+      </section>
+    </div>
+
     <div class="tab-panel" id="panel-help" role="tabpanel" aria-labelledby="tab-help">
       <section class="card empty-panel">
         <h2 class="section-title">Как это работает</h2>
@@ -110,7 +124,7 @@
 <footer class="footer">
     <div class="container">
       <p>Прогноз носит вероятностный характер и основан на статистике последних матчей. Это не гарантия результата и не финансовая рекомендация.</p>
-      <p>Источники данных: Transfermarkt, TheSportsDB. Онлайн-версия: footballanalytics.ru · v2026-12-27c · <span id="js-state">JS…</span></p>
+      <p>Источники данных: Transfermarkt, TheSportsDB. Онлайн-версия: footballanalytics.ru · v2026-12-27d · <span id="js-state">JS…</span></p>
     </div>
   </footer>
 
