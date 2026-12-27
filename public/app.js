@@ -802,7 +802,10 @@
       if (r && r.ok) {
         betsState.dates = r.dates || [];
         if (r.date) betsState.date = r.date;
-        else if (!betsState.date && betsState.dates.length) betsState.date = betsState.dates[0];
+        else if (!betsState.date) {
+          var td = moscowTodayStr();
+          betsState.date = betsState.dates.indexOf(td) >= 0 ? td : (betsState.dates[0] || td);
+        }
         betsState.serverList = r.predictions || [];
         if (cb) cb(true);
       } else if (cb) cb(false);
@@ -816,6 +819,7 @@
     var sel = betsState.date || (betsState.dates[0] || today);
 
     function build(list) {
+      list = (list || []).filter(function (p) { return p && p.date === sel; });
       list.sort(function (a, b) { return (a.date < b.date ? 1 : a.date > b.date ? -1 : 0); });
       var summary = { total: 0, resolved: 0, outcomeHit: 0, overHit: 0, overTotal: 0, bttsHit: 0, bttsTotal: 0, allHit: 0, allTotal: 0 };
       var rows = '';
@@ -883,8 +887,7 @@
       if (dateSel) dateSel.addEventListener('change', function () {
         betsState.date = this.value;
         loadServerBets(betsState.date, function () {
-          var list = betsState.serverList.slice();
-          renderBetsFromServer(list);
+          try { renderBets(); } catch (e) {}
         });
       });
 
