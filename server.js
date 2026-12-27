@@ -147,7 +147,26 @@ function findFixture(teamA, teamB) {
     [teamB, teamA],
   ];
   const today = todayUTC();
-  // 1) ближайший матч сегодня или в будущем (включая матч, который идёт/сыгран сегодня)
+  // 1) последний завершённый очный матч за последние 7 дней (включая сегодняшний и вчерашний):
+  //    «Информация» показывает сыгранный матч со счётом, а не следующий будущий.
+  for (const [me, other] of pairs) {
+    const played = (me.matches || [])
+      .filter((m) => m.homeScore != null && m.awayScore != null && m.timestamp < today + 86400000 && sameTeam(m.opponent, other))
+      .sort((a, b) => b.timestamp - a.timestamp);
+    if (played.length && today - played[0].timestamp < 7 * 86400000) {
+      const f = played[0];
+      const meIsHost = f.venue === 'H';
+      return {
+        fixture: f,
+        me,
+        other,
+        meIsHost,
+        hostIsA: me === teamA ? meIsHost : !meIsHost,
+        played: true,
+      };
+    }
+  }
+  // 2) ближайший матч сегодня или в будущем
   for (const [me, other] of pairs) {
     const fixtures = (me.matches || [])
       .filter((m) => m.timestamp >= today && sameTeam(m.opponent, other))
@@ -163,34 +182,6 @@ function findFixture(teamA, teamB) {
         hostIsA: me === teamA ? meIsHost : !meIsHost,
         played: f.homeScore != null && f.awayScore != null,
       };
-    }
-  }
-  // 2) если уже сыграли — последний завершённый очный матч (за последние 7 дней)
-  for (const [me, other] of pairs) {
-    const played = (me.matches || [])
-      .filter((m) => m.homeScore != null && m.awayScore != null && m.timestamp < today && sameTeam(m.opponent, other))
-      .sort((a, b) => b.timestamp - a.timestamp);
-    if (played.length && today - played[0].timestamp <= 7 * 86400000) {
-      const f = played[0];
-      const meIsHost = f.venue === 'H';
-      return {
-        fixture: f,
-        me,
-        other,
-        meIsHost,
-        hostIsA: me === teamA ? meIsHost : !meIsHost,
-        played: true,
-      };
-    }
-  }
-  for (const [me, other] of pairs) {
-    const fixtures = (me.matches || [])
-      .filter((m) => m.isFuture && sameTeam(m.opponent, other))
-      .sort((a, b) => a.timestamp - b.timestamp);
-    if (fixtures.length) {
-      const f = fixtures[0];
-      const meIsHost = f.venue === 'H';
-      return { fixture: f, me, other, meIsHost, hostIsA: me === teamA ? meIsHost : !meIsHost, played: false };
     }
   }
   return null;
