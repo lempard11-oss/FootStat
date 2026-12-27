@@ -26,6 +26,7 @@
       <button class="tab active" role="tab" data-tab="info" aria-selected="true" id="tab-info">Информация</button>
       <button class="tab" role="tab" data-tab="bets" aria-selected="false" id="tab-bets">Аналитика ставок</button>
       <button class="tab" role="tab" data-tab="matches" aria-selected="false" id="tab-matches">Футбольные матчи</button>
+      <button class="tab" role="tab" data-tab="help" aria-selected="false" id="tab-help">Справка</button>
     </nav>
     <div class="tab-panel active" id="panel-info" role="tabpanel" aria-labelledby="tab-info">
     <section class="card picker" aria-label="Выбор команд">
@@ -70,13 +71,46 @@
     <div class="tab-panel" id="panel-matches" role="tabpanel" aria-labelledby="tab-matches">
       <section class="card empty-panel"><h2 class="section-title">Футбольные матчи</h2><p class="kv">Раздел пока пуст. Скоро добавим футбольные матчи.</p></section>
     </div>
+
+    <div class="tab-panel" id="panel-help" role="tabpanel" aria-labelledby="tab-help">
+      <section class="card empty-panel">
+        <h2 class="section-title">Как это работает</h2>
+        <p class="kv">Коротко о том, откуда берутся данные, что значат вероятности и почему прогноз — не гарантия.</p>
+        <div class="faq">
+          <details open>
+            <summary>Откуда данные?</summary>
+            <p>Результаты, календарь, травмы, составы и турнирные таблицы берутся с Transfermarkt; если он недоступен — из резервного источника TheSportsDB. Данные загружаются автоматически по клубам, ручной ввод не нужен.</p>
+          </details>
+          <details>
+            <summary>Как считается прогноз?</summary>
+            <p>Модель оценивает силу атаки и обороны команд по последним матчам, учитывает домашнее преимущество и травмы ключевых игроков. На основе ожидаемых голов строится распределение вероятностей (модель Пуассона) для исходов, тоталов, «обе забьют» и самого вероятного счёта.</p>
+          </details>
+          <details>
+            <summary>Что значат проценты и коэффициенты?</summary>
+            <p>Процент — вероятность события по модели. Коэффициент — обратная вероятность (100% / процент): он показывает, какая котировка соответствует прогнозу. Проценты всегда в сумме 100 по исходам.</p>
+          </details>
+          <details>
+            <summary>Почему прогноз может не сбыться?</summary>
+            <p>Футбол — вероятностная игра: даже прогноз на 70% проигрывает примерно в трёх случаях из десяти. Модель не учитывает мотивацию, погоду, судейство и неожиданные события, поэтому прогноз — не гарантия и не финансовая рекомендация.</p>
+          </details>
+          <details>
+            <summary>Откуда «Аналитика ставок»?</summary>
+            <p>Каждый день система автоматически строит прогнозы на сегодня и ближайшую дату с матчами и сохраняет их. После завершения матчей подтягивается реальный счёт и считается попадание в исход, тотал 2.5 и «обе забьют». Прошлые даты сохраняются — их можно выбрать в выпадающем списке.</p>
+          </details>
+          <details>
+            <summary>Почему сайт иногда «засыпает»?</summary>
+            <p>Сайт работает на бесплатном тарифе хостинга: после ~15 минут без посетителей сервер останавливается, и первое открытие занимает до минуты, пока он снова запустится. Это нормально — после запуска всё работает как обычно.</p>
+          </details>
+        </div>
+      </section>
+    </div>
   </main>
 
   
 <footer class="footer">
     <div class="container">
       <p>Прогноз носит вероятностный характер и основан на статистике последних матчей. Это не гарантия результата и не финансовая рекомендация.</p>
-      <p>Источники данных: Transfermarkt, TheSportsDB. Онлайн-версия: footballanalytics.ru · v2026-12-26q · <span id="js-state">JS…</span></p>
+      <p>Источники данных: Transfermarkt, TheSportsDB. Онлайн-версия: footballanalytics.ru · v2026-12-27a · <span id="js-state">JS…</span></p>
     </div>
   </footer>
 
