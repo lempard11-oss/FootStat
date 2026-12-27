@@ -746,8 +746,8 @@
       key: key,
       date: m.date,
       competition: m.competition || '',
-      home: { id: String(m.homeId), slug: (res.teams && (String(res.teams.a.id) === String(m.homeId) ? res.teams.a.slug : res.teams.b.slug)) || '', name: m.homeName },
-      away: { id: String(m.awayId), slug: (res.teams && (String(res.teams.a.id) === String(m.awayId) ? res.teams.a.slug : res.teams.b.slug)) || '', name: m.awayName },
+      home: { id: String(m.homeId), slug: (res.teams && (String(res.teams.a.id) === String(m.homeId) ? res.teams.a.slug : res.teams.b.slug)) || m.homeSlug || '', name: m.homeName },
+      away: { id: String(m.awayId), slug: (res.teams && (String(res.teams.a.id) === String(m.awayId) ? res.teams.a.slug : res.teams.b.slug)) || m.awaySlug || '', name: m.awayName },
       pred: {
         homeWin: p.outcomes && p.outcomes.homeWin ? p.outcomes.homeWin.percent : null,
         draw: p.outcomes && p.outcomes.draw ? p.outcomes.draw.percent : null,
