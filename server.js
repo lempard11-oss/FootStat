@@ -69,6 +69,9 @@ const MIME = {
   '.json': 'application/json; charset=utf-8',
   '.svg': 'image/svg+xml',
   '.png': 'image/png',
+  '.jpg': 'image/jpeg',
+  '.jpeg': 'image/jpeg',
+  '.webp': 'image/webp',
   '.ico': 'image/x-icon',
 };
 
@@ -90,7 +93,9 @@ function serveStatic(res, pathname) {
     res.end('Forbidden');
     return;
   }
-  fs.readFile(filePath, { encoding: 'utf8' }, (err, data) => {
+  const ext2 = path.extname(filePath).toLowerCase();
+  const isBinary = ['.jpg', '.jpeg', '.png', '.webp', '.ico', '.gif'].indexOf(ext2) >= 0;
+  fs.readFile(filePath, { encoding: isBinary ? undefined : 'utf8' }, (err, data) => {
     if (err) {
       res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' });
       res.end('Не найдено');
