@@ -512,15 +512,22 @@ async function dailyAutoPredict(force = false) {
     } catch {
       fixtures = [];
     }
-    // Группируем по дате
-    const byDate = new Map();
+    // Группируем по дате: сегодня + завтра; если на завтра матчей нет — берём ближайшую дату с матчами.
+    const allByDate = new Map();
     for (const f of fixtures) {
       const iso = ddmmyyyyToISO(f.originalDate || f.date);
       if (!iso) continue;
-      if (iso !== today && iso !== tomorrow) continue;
-      if (!byDate.has(iso)) byDate.set(iso, []);
-      byDate.get(iso).push(f);
+      if (!allByDate.has(iso)) allByDate.set(iso, []);
+      allByDate.get(iso).push(f);
     }
+    let nextIso = tomorrow;
+    if (!allByDate.has(tomorrow)) {
+      const future = [...allByDate.keys()].filter((d) => d > today).sort();
+      if (future.length) nextIso = future[0];
+    }
+    const byDate = new Map();
+    if (allByDate.has(today)) byDate.set(today, allByDate.get(today));
+    if (nextIso && nextIso !== today && allByDate.has(nextIso)) byDate.set(nextIso, allByDate.get(nextIso));
     // Прогнозы на сегодня (и результате, если уже сыграно) и на завтра
     // Ограничиваем: не более 15 матчей на дату, чтобы не перегружать Transfermarkt.
     for (const [dateStr, list] of byDate) {
@@ -542,7 +549,8 @@ async function dailyAutoPredict(force = false) {
       }
       await refreshResults(dateStr);
     }
-    run.hasTomorrow = byDate.has(tomorrow);
+    run.hasTomorrow = byDate.has(nextIso);
+    run.nextDate = nextIso;
     lastAutoRun = run;
   } catch (e) {
     lastAutoRun = run;
