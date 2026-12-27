@@ -674,6 +674,35 @@ const server = http.createServer(async (req, res) => {
       const result = await analyze(u.searchParams);
       return sendJson(res, 200, result);
     }
+    if (u.pathname === '/api/league') {
+      const code = String(u.searchParams.get('code') || 'GB1').toUpperCase();
+      const LEAGUES = {
+        GB1: { slug: 'premier-league', name: 'Premier League' },
+        ES1: { slug: 'laliga', name: 'LaLiga' },
+        L1: { slug: 'bundesliga', name: 'Bundesliga' },
+        IT1: { slug: 'serie-a', name: 'Serie A' },
+        FR1: { slug: 'ligue-1', name: 'Ligue 1' },
+        CL: { slug: 'uefa-champions-league', name: 'Champions League' },
+      };
+      const lg = LEAGUES[code];
+      if (!lg) return sendJson(res, 400, { ok: false, error: 'Неизвестная лига' });
+      const seasonYear = tm.getSeasonYear();
+      try {
+        const [table, scorers] = await Promise.all([
+          tm.getLeagueTable({ leagueSlug: lg.slug, leagueCode: code, seasonYear, leagueName: lg.name }),
+          tm.getLeagueTopScorers({ leagueSlug: lg.slug, leagueCode: code, seasonYear, leagueName: lg.name, kind: 'goals' }).catch(() => ({ leagueName: lg.name, rows: [] })),
+        ]);
+        return sendJson(res, 200, {
+          ok: true,
+          code,
+          league: { name: lg.name, slug: lg.slug, seasonYear },
+          table: (table && table.rows) || [],
+          scorers: (scorers && scorers.rows) || [],
+        });
+      } catch (e) {
+        return sendJson(res, 500, { ok: false, error: 'Не удалось загрузить лигу: ' + e.message });
+      }
+    }
     if (u.pathname === '/api/fixtures') {
       const limit = Math.max(1, Math.min(200, Number(u.searchParams.get('limit') || 30)));
       const includePast = u.searchParams.get('includePast') === '1';
