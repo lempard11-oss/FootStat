@@ -1080,11 +1080,11 @@
       }
       function pctStr(n, d) { return d ? Math.round((n / d) * 100) + '%' : '—'; }
 
-      var opts = '';
+      // быстрые даты-подсказки (дни с прогнозами)
+      var chips = '';
       var dd = betsState.dates.slice();
-      if (sel && dd.indexOf(sel) < 0) dd.unshift(sel);
       dd.forEach(function (d) {
-        opts += '<option value="' + esc(d) + '"' + (d === sel ? ' selected' : '') + '>' + esc(fmtDateShort(d)) + '</option>';
+        chips += '<button type="button" class="bets-date-chip' + (d === sel ? ' active' : '') + '" data-date="' + esc(d) + '">' + esc(fmtDateShort(d)) + '</button>';
       });
 
       var card = '<section class="card empty-panel">' +
@@ -1092,7 +1092,9 @@
         '<p class="kv">Прогнозы на каждый день создаются автоматически (сегодня и завтра). Прошедшие матчи сохраняются с результатами и статистикой попаданий.</p>' +
         '<div class="fx-filters">' +
         '<label class="kv" for="bets-date">Дата:</label>' +
-        '<select id="bets-date" class="fx-input fx-select">' + opts + '</select>' +
+        '<input type="date" id="bets-date" class="fx-input bets-date-input" value="' + esc(sel) + '">' +
+        '<button type="button" class="bets-date-today" id="bets-date-today">Сегодня</button>' +
+        (chips ? '<span class="bets-date-chips">' + chips + '</span>' : '') +
         '</div>' +
         '<div class="bets-summary">' +
         '<span>Всего прогнозов: <b>' + summary.total + '</b></span>' +
@@ -1109,13 +1111,21 @@
         '</section>';
       host.innerHTML = card;
 
-      var dateSel = host.querySelector('#bets-date');
-      if (dateSel) dateSel.addEventListener('change', function () {
-        betsState.date = this.value;
-        loadServerBets(betsState.date, function () {
+      function goDate(d) {
+        if (!d) return;
+        betsState.date = d;
+        loadServerBets(d, function () {
           try { renderBets(); } catch (e) {}
         });
-      });
+      }
+      var dateSel = host.querySelector('#bets-date');
+      if (dateSel) dateSel.addEventListener('change', function () { goDate(this.value); });
+      var todayBtn = host.querySelector('#bets-date-today');
+      if (todayBtn) todayBtn.addEventListener('click', function () { goDate(moscowTodayStr()); });
+      var chipsEl = host.querySelectorAll('.bets-date-chip');
+      for (var ci = 0; ci < chipsEl.length; ci++) {
+        chipsEl[ci].addEventListener('click', function () { goDate(this.getAttribute('data-date')); });
+      }
 
       // показать локальные (сделанные вручную) прогнозы, которых нет в серверном списке
       // сервер отвечает за автопрогнозы; локальные объединены в list до вызова build()
