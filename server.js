@@ -499,6 +499,34 @@ async function refreshResults(dateStr) {
   return updated;
 }
 
+// Прогнозы на произвольную дату (когда пользователь выбирает день в календаре)
+async function ensurePredictionsForDate(dateStr) {
+  if (!dateStr || !/^\d{4}-\d{2}-\d{2}$/.test(dateStr)) return 0;
+  const existing = bets.getDay(dateStr) || [];
+  const haveKeys = new Set(existing.map((x) => x.key));
+  let fixtures = [];
+  try {
+    fixtures = await tm.getUpcomingFixtures({ limit: 200, includePast: true });
+  } catch (e) {
+    return 0;
+  }
+  const list = fixtures.filter((f) => ddmmyyyyToISO(f.originalDate || f.date) === dateStr);
+  let created = 0;
+  for (const f of list.slice(0, 20)) {
+    const homeId = f.home && f.home.id;
+    const awayId = f.away && f.away.id;
+    if (!homeId || !awayId) continue;
+    const key = String(homeId) + '|' + String(awayId) + '|' + dateStr;
+    if (haveKeys.has(key)) continue;
+    try {
+      const p = await predictFixture(f);
+      if (p) { bets.addPrediction(p); created++; }
+    } catch (e) { /* пропускаем */ }
+  }
+  await refreshResults(dateStr).catch(() => {});
+  return created;
+}
+
 // Автозагрузка: прогнозы на сегодня и завтра. Запускается раз в день (и при смене даты).
 let lastAutoRun = null;
 let autoRunning = false;
@@ -721,6 +749,8 @@ const server = http.createServer(async (req, res) => {
         if (auto) await dailyAutoPredict().catch(() => {});
         const dates = bets.listDates();
         if (dateParam) {
+          // сгенерировать прогнозы на выбранную дату, если их ещё нет
+          await ensurePredictionsForDate(dateParam).catch(() => {});
           // догружаем результаты для запрошенного дня (если он уже прошёл)
           await refreshResults(dateParam).catch(() => {});
           return sendJson(res, 200, {
