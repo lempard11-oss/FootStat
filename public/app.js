@@ -874,19 +874,69 @@
 ﻿  // ---------- «Аналитика ставок»: ежедневные прогнозы сайта + выпадающий список дат ----------
   var betsState = { dates: [], date: '', serverList: [], allPredictions: [], loading: false, loadedOnce: false };
 
+  // Локальная история прогнозов (переживает перезапуски/деплои сервера)
+  var BETS_CACHE_KEY = 'football_bets_cache_v1';
+
+  function loadBetsCache() {
+    try { var raw = localStorage.getItem(BETS_CACHE_KEY); return raw ? JSON.parse(raw) : {}; } catch (e) { return {}; }
+  }
+  function saveBetsCache(map) {
+    try { localStorage.setItem(BETS_CACHE_KEY, JSON.stringify(map)); } catch (e) {}
+  }
+  function cacheBetsPredictions(list) {
+    if (!list || !list.length) return;
+    var cache = loadBetsCache();
+    list.forEach(function (p) {
+      if (!p || !p.key) return;
+      cache[p.key] = p;
+    });
+    // ограничим размер (последние 500)
+    var keys = Object.keys(cache);
+    if (keys.length > 500) {
+      keys.sort();
+      var drop = keys.slice(0, keys.length - 500);
+      drop.forEach(function (k) { delete cache[k]; });
+    }
+    saveBetsCache(cache);
+  }
+  function cachedPredictionsForDate(dateStr) {
+    var cache = loadBetsCache();
+    var out = [];
+    Object.keys(cache).forEach(function (k) {
+      var p = cache[k];
+      if (p && p.date === dateStr) out.push(p);
+    });
+    return out;
+  }
+  function cachedDates() {
+    var cache = loadBetsCache();
+    var set = {};
+    Object.keys(cache).forEach(function (k) { if (cache[k] && cache[k].date) set[cache[k].date] = 1; });
+    return Object.keys(set).sort().reverse();
+  }
+
   function loadServerBets(dateStr, cb) {
     var url = '/api/bets' + (dateStr ? ('?date=' + encodeURIComponent(dateStr)) : '');
     fetchTimeout(url, 30000).then(readJson).then(function (r) {
       if (r && r.ok) {
         betsState.dates = r.dates || [];
-        if (r.date) betsState.date = r.date;
-        else if (!betsState.date) {
+        if (r.date) {
+          betsState.date = r.date;
+          // если сервер не дал прогнозов на эту дату — берём из локального кэша
+          if (!betsState.serverList.length) {
+            var cached = cachedPredictionsForDate(r.date);
+            if (cached.length) betsState.serverList = cached;
+          }
+        } else if (!betsState.date) {
           var td = moscowTodayStr();
           betsState.date = betsState.dates.indexOf(td) >= 0 ? td : (betsState.dates[0] || td);
         }
         betsState.serverList = r.predictions || [];
+        cacheBetsPredictions(r.predictions || []);
         // allPredictions храним только из запроса без date (все даты)
         if (!r.date) betsState.allPredictions = r.predictions || [];
+        // объединяем с локальным кэшем (не теряем прошлые даты)
+        betsState.dates = (betsState.dates || []).concat(cachedDates()).filter(function (d, i, arr) { return arr.indexOf(d) === i; }).sort().reverse();
         if (!r.date) {
           try {
             var td = moscowTodayStr();
@@ -1036,6 +1086,143 @@
     return betsState.allPredictions || [];
   }
 
+  // Раскрытие 10 прогнозов в строке «Аналитики ставок»
+  function toggleBetPredictions(btn) {
+    var row = btn.closest('.bet-row');
+    if (!row) return;
+    var existing = row.querySelector('.bet-pred-panel');
+    if (existing) {
+      existing.parentNode.removeChild(existing);
+      btn.setAttribute('aria-expanded', 'false');
+      return;
+    }
+    var key = btn.getAttribute('data-bet-key');
+    var p = null;
+    var list = (betsState.currentList || []).concat(mergeBetsLists(loadPredictions(), betsState.allPredictions || []));
+    for (var i = 0; i < list.length; i++) { if (list[i] && list[i].key === key) { p = list[i]; break; } }
+    if (!p) return;
+    var items = buildTenPredictions(p.pred);
+    if (!items.length) {
+      var empty = document.createElement('div');
+      empty.className = 'bet-pred-panel';
+      empty.innerHTML = '<div class="fx-pred-item"><span>Прогноз недоступен</span></div>';
+      row.appendChild(empty);
+      btn.setAttribute('aria-expanded', 'true');
+      return;
+    }
+    var panel = document.createElement('div');
+    panel.className = 'bet-pred-panel';
+    var html = '';
+    items.forEach(function (it) {
+      html += '<div class="fx-pred-item"><span>' + esc(it.label) + '</span><b>' + esc(it.val) + '</b></div>';
+    });
+    panel.innerHTML = html;
+    row.appendChild(panel);
+    btn.setAttribute('aria-expanded', 'true');
+  }
+
+  // ---------- Свой календарь для выбора даты (даты с матчами — красные) ----------
+  var betsCalendarMonth = null;   // { y, m } (m 0-11)
+  var betsDatesWithMatches = null; // Set ISO-дат, где есть матчи
+
+  function ensureDatesWithMatches(cb) {
+    if (betsDatesWithMatches) { if (cb) cb(); return; }
+    fetchTimeout('/api/fixtures?limit=200&includePast=1', 25000).then(readJson).then(function (r) {
+      var set = {};
+      if (r && r.ok && r.fixtures) {
+        r.fixtures.forEach(function (f) {
+          var iso = ddmmyyyyToISOStore(f.originalDate || f.date);
+          if (iso) set[iso] = 1;
+        });
+      }
+      // добавим также даты из кэша прогнозов
+      (cachedDates() || []).forEach(function (d) { set[d] = 1; });
+      (betsState.dates || []).forEach(function (d) { set[d] = 1; });
+      betsDatesWithMatches = set;
+      if (cb) cb();
+    }).catch(function () {
+      var set = {};
+      (cachedDates() || []).forEach(function (d) { set[d] = 1; });
+      (betsState.dates || []).forEach(function (d) { set[d] = 1; });
+      betsDatesWithMatches = set;
+      if (cb) cb();
+    });
+  }
+
+  function openBetsCalendar(host, goDate) {
+    var existing = host.querySelector('.bets-cal');
+    if (existing) { existing.parentNode.removeChild(existing); return; }
+    ensureDatesWithMatches(function () {
+      var sel = betsState.date || moscowTodayStr();
+      var parts = String(sel).split('-');
+      if (!betsCalendarMonth) betsCalendarMonth = { y: Number(parts[0]) || 2027, m: (Number(parts[1]) || 1) - 1 };
+      renderBetsCalendar(host, goDate);
+    });
+  }
+
+  function renderBetsCalendar(host, goDate) {
+    var old = host.querySelector('.bets-cal');
+    if (old) old.parentNode.removeChild(old);
+    var y = betsCalendarMonth.y, m = betsCalendarMonth.m;
+    var first = new Date(Date.UTC(y, m, 1));
+    var startDow = (first.getUTCDay() + 6) % 7; // пн=0
+    var daysInMonth = new Date(Date.UTC(y, m + 1, 0)).getUTCDate();
+    var todayIso = moscowTodayStr();
+    var sel = betsState.date || todayIso;
+    var monthNames = ['Январь','Февраль','Март','Апрель','Май','Июнь','Июль','Август','Сентябрь','Октябрь','Ноябрь','Декабрь'];
+    var dow = ['Пн','Вт','Ср','Чт','Пт','Сб','Вс'];
+
+    var html = '<div class="bets-cal">' +
+      '<div class="bc-head"><button type="button" class="bc-nav" data-dir="-1">‹</button>' +
+      '<span class="bc-title">' + monthNames[m] + ' ' + y + '</span>' +
+      '<button type="button" class="bc-nav" data-dir="1">›</button></div>' +
+      '<div class="bc-grid bc-dow">' + dow.map(function (d) { return '<span>' + d + '</span>'; }).join('') + '</div>' +
+      '<div class="bc-grid">';
+    for (var i = 0; i < startDow; i++) html += '<span class="bc-empty"></span>';
+    for (var d = 1; d <= daysInMonth; d++) {
+      var iso = y + '-' + String(m + 1).padStart(2, '0') + '-' + String(d).padStart(2, '0');
+      var cls = 'bc-day';
+      if (iso === todayIso) cls += ' today';
+      if (iso === sel) cls += ' selected';
+      var hasMatch = betsDatesWithMatches && betsDatesWithMatches[iso];
+      if (hasMatch) cls += ' has-match';
+      html += '<button type="button" class="' + cls + '" data-iso="' + iso + '">' + d + '</button>';
+    }
+    html += '</div></div>';
+
+    var wrap = document.createElement('div');
+    wrap.innerHTML = html;
+    var cal = wrap.firstChild;
+    var btn = host.querySelector('#bets-date-btn');
+    if (btn && btn.parentNode) btn.parentNode.insertBefore(cal, btn.nextSibling);
+    else host.appendChild(cal);
+
+    cal.querySelectorAll('.bc-nav').forEach(function (b) {
+      b.addEventListener('click', function (ev) {
+        ev.stopPropagation();
+        var dir = Number(this.getAttribute('data-dir'));
+        var nm = betsCalendarMonth.m + dir;
+        var ny = betsCalendarMonth.y;
+        if (nm < 0) { nm = 11; ny--; } else if (nm > 11) { nm = 0; ny++; }
+        betsCalendarMonth = { y: ny, m: nm };
+        renderBetsCalendar(host, goDate);
+      });
+    });
+    cal.querySelectorAll('.bc-day').forEach(function (b) {
+      b.addEventListener('click', function (ev) {
+        ev.stopPropagation();
+        var iso = this.getAttribute('data-iso');
+        cal.parentNode.removeChild(cal);
+        goDate(iso);
+      });
+    });
+  }
+
+  function closeBetsCalendar(host) {
+    var old = host && host.querySelector('.bets-cal');
+    if (old) old.parentNode.removeChild(old);
+  }
+
   function renderBets() {
     var host = document.getElementById('panel-bets');
     if (!host) return;
@@ -1074,7 +1261,8 @@
           resText = 'ожидает';
         }
         rows += '<div class="bet-row">' +
-          '<div class="bet-head"><b>' + esc(p.date) + '</b> — ' + esc(p.home.name) + ' vs ' + esc(p.away.name) + (p.competition ? ' · ' + esc(p.competition) : '') + ' <span class="badge bet-res">' + esc(resText) + '</span></div>' +
+          '<div class="bet-head"><b>' + esc(p.date) + '</b> — ' + esc(p.home.name) + ' vs ' + esc(p.away.name) + (p.competition ? ' · ' + esc(p.competition) : '') + ' <span class="badge bet-res">' + esc(resText) + '</span>' +
+          ' <button type="button" class="bet-pred-toggle" data-bet-key="' + esc(p.key) + '" aria-expanded="false" title="Показать 10 прогнозов">▼</button></div>' +
           '<div class="bet-pred">Прогноз: ' + esc(predText) + '</div>' +
           (hitsHtml ? '<div class="bet-hits">' + hitsHtml + '</div>' : '') +
           '</div>';
@@ -1093,7 +1281,7 @@
         '<p class="kv">Прогнозы на каждый день создаются автоматически (сегодня и завтра). Прошедшие матчи сохраняются с результатами и статистикой попаданий.</p>' +
         '<div class="fx-filters">' +
         '<label class="kv" for="bets-date">Дата:</label>' +
-        '<input type="date" id="bets-date" class="fx-input bets-date-input" value="' + esc(sel) + '">' +
+        '<button type="button" id="bets-date-btn" class="fx-input bets-date-btn" title="Выбрать дату">' + esc(fmtDateShort(sel)) + ' ▾</button>' +
         '<button type="button" class="bets-date-today" id="bets-date-today">Сегодня</button>' +
         (chips ? '<span class="bets-date-chips">' + chips + '</span>' : '') +
         '</div>' +
@@ -1119,14 +1307,20 @@
           try { renderBets(); } catch (e) {}
         });
       }
-      var dateSel = host.querySelector('#bets-date');
-      if (dateSel) dateSel.addEventListener('change', function () { goDate(this.value); });
+      var dateBtn = host.querySelector('#bets-date-btn');
+      if (dateBtn) dateBtn.addEventListener('click', function () { openBetsCalendar(host, goDate); });
       var todayBtn = host.querySelector('#bets-date-today');
       if (todayBtn) todayBtn.addEventListener('click', function () { goDate(moscowTodayStr()); });
       var chipsEl = host.querySelectorAll('.bets-date-chip');
       for (var ci = 0; ci < chipsEl.length; ci++) {
         chipsEl[ci].addEventListener('click', function () { goDate(this.getAttribute('data-date')); });
       }
+
+      host.querySelectorAll('.bet-pred-toggle').forEach(function (btn) {
+        btn.addEventListener('click', function () { toggleBetPredictions(btn); });
+      });
+      // сохраним текущий список для раскрытия
+      betsState.currentList = list;
 
       // показать локальные (сделанные вручную) прогнозы, которых нет в серверном списке
       // сервер отвечает за автопрогнозы; локальные объединены в list до вызова build()
