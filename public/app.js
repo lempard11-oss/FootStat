@@ -1394,7 +1394,7 @@
 
   // Вкладка «Футбольные матчи»: ближайшие матчи с расписанием + фильтры
   var fixturesAll = null;
-  var fixturesFilter = { period: 'week', league: '', team: '', confident: false };
+  var fixturesFilter = { period: 'week', league: '', team: '', confident: false, date: '' };
   var fixturesPreds = null;      // key -> pred, из /api/bets
   var fixturesPredsLoading = false;
 
@@ -1415,10 +1415,15 @@
     var ts = parseDDMMYYYY(f.originalDate || f.date);
     if (ts == null) return false;
     var isPlayed = Boolean(f.played);
-    if (fixturesFilter.period === 'today' && (ts !== todayUTC)) return false;
-    if (fixturesFilter.period === 'tomorrow' && ts !== todayUTC + 86400000) return false;
-    if (fixturesFilter.period === 'week' && (ts < todayUTC || ts > todayUTC + 6 * 86400000)) return false;
-    if (fixturesFilter.period === 'past' && (!isPlayed || ts > todayUTC || ts < todayUTC - 7 * 86400000)) return false;
+    if (fixturesFilter.date) {
+      var isoD = ddmmyyyyToISOStore(f.originalDate || f.date);
+      if (isoD !== fixturesFilter.date) return false;
+    } else {
+      if (fixturesFilter.period === 'today' && (ts !== todayUTC)) return false;
+      if (fixturesFilter.period === 'tomorrow' && ts !== todayUTC + 86400000) return false;
+      if (fixturesFilter.period === 'week' && (ts < todayUTC || ts > todayUTC + 6 * 86400000)) return false;
+      if (fixturesFilter.period === 'past' && (!isPlayed || ts > todayUTC || ts < todayUTC - 7 * 86400000)) return false;
+    }
     if (fixturesFilter.confident) {
       var isoC = ddmmyyyyToISOStore(f.originalDate || f.date);
       var keyC = String(f.home && f.home.id) + '|' + String(f.away && f.away.id) + '|' + isoC;
@@ -1458,8 +1463,12 @@
     if (status) status.textContent = '';
     var html = '';
     var lastDate = '';
+    if (fixturesFilter.date) {
+      html += '<div class="fixture-date">' + esc(fmtDateShort(fixturesFilter.date)) + ' · все матчи (' + fixtures.length + ')</div>';
+      lastDate = fixturesFilter.date;
+    }
     fixtures.forEach(function (f) {
-      if (f.date !== lastDate) {
+      if (!fixturesFilter.date && f.date !== lastDate) {
         lastDate = f.date;
         html += '<div class="fixture-date">' + esc(f.date) + '</div>';
       }
@@ -1599,11 +1608,8 @@
       '<h2 class="section-title">Футбольные матчи</h2>' +
       '<p class="kv">Ближайшие матчи. Время указано московское.</p>' +
       '<div class="fx-filters">' +
-      '<div class="fx-periods">' +
-      '<button type="button" class="fx-period" data-period="today">Сегодня</button>' +
-      '<button type="button" class="fx-period active" data-period="week">Неделя</button>' +
-      '<button type="button" class="fx-period" data-period="past">Прошедшие</button>' +
-      '</div>' +
+      '<button type="button" id="fx-date-btn" class="fx-input fx-date-btn" title="Выбрать дату">Дата ▾</button>' +
+      '<button type="button" data-period="today" class="fx-today-btn">Сегодня</button>' +
       '<label class="fx-conf-label"><input type="checkbox" id="fx-confident"> Только уверенные (60%+)</label>' +
       '<input type="search" id="fx-team" class="fx-input" placeholder="Команда (например: Арсенал)" autocomplete="off">' +
       '<select id="fx-league" class="fx-input fx-select"><option value="">Все лиги</option></select>' +
@@ -1612,14 +1618,10 @@
       '<div id="fixtures-list"></div>' +
       '</section>';
 
-    var periods = host.querySelectorAll('.fx-period');
-    for (var i = 0; i < periods.length; i++) {
-      periods[i].addEventListener('click', function () {
-        fixturesFilter.period = this.getAttribute('data-period');
-        for (var k = 0; k < periods.length; k++) periods[k].classList.toggle('active', periods[k] === this);
-        renderFixtures();
-      });
-    }
+    var todayBtn = host.querySelector('.fx-today-btn');
+    if (todayBtn) todayBtn.addEventListener('click', function () { fixturesFilter.date = moscowTodayStr(); renderFixtures(); updateFxDateBtn(); });
+    var fxDateBtn = host.querySelector('#fx-date-btn');
+    if (fxDateBtn) fxDateBtn.addEventListener('click', function () { openFxCalendar(host); });
     var confInput = host.querySelector('#fx-confident');
     if (confInput) confInput.addEventListener('change', function () { fixturesFilter.confident = this.checked; renderFixtures(); });
     var teamInput = host.querySelector('#fx-team');
@@ -1650,6 +1652,91 @@
     }).catch(function () { fixturesPredsLoading = false; });
   }
 
+  // ---------- Календарь для «Футбольных матчей» ----------
+  var fxCalendarMonth = null;
+
+  function updateFxDateBtn() {
+    var btn = document.getElementById('fx-date-btn');
+    if (!btn) return;
+    btn.textContent = fixturesFilter.date ? (fmtDateShort(fixturesFilter.date) + ' ▾') : 'Дата ▾';
+  }
+
+  function fxDatesWithMatches() {
+    var set = {};
+    (fixturesAll || []).forEach(function (f) {
+      var iso = ddmmyyyyToISOStore(f.originalDate || f.date);
+      if (iso) set[iso] = 1;
+    });
+    return set;
+  }
+
+  function openFxCalendar(host) {
+    var existing = host.querySelector('.fx-cal');
+    if (existing) { existing.parentNode.removeChild(existing); return; }
+    var sel = fixturesFilter.date || moscowTodayStr();
+    var parts = String(sel).split('-');
+    if (!fxCalendarMonth) fxCalendarMonth = { y: Number(parts[0]) || 2027, m: (Number(parts[1]) || 1) - 1 };
+    renderFxCalendar(host);
+  }
+
+  function renderFxCalendar(host) {
+    var old = host.querySelector('.fx-cal');
+    if (old) old.parentNode.removeChild(old);
+    var y = fxCalendarMonth.y, m = fxCalendarMonth.m;
+    var first = new Date(Date.UTC(y, m, 1));
+    var startDow = (first.getUTCDay() + 6) % 7;
+    var daysInMonth = new Date(Date.UTC(y, m + 1, 0)).getUTCDate();
+    var todayIso = moscowTodayStr();
+    var sel = fixturesFilter.date || todayIso;
+    var monthNames = ['Январь','Февраль','Март','Апрель','Май','Июнь','Июль','Август','Сентябрь','Октябрь','Ноябрь','Декабрь'];
+    var dow = ['Пн','Вт','Ср','Чт','Пт','Сб','Вс'];
+    var withMatches = fxDatesWithMatches();
+
+    var html = '<div class="fx-cal bets-cal">' +
+      '<div class="bc-head"><button type="button" class="bc-nav" data-dir="-1">‹</button>' +
+      '<span class="bc-title">' + monthNames[m] + ' ' + y + '</span>' +
+      '<button type="button" class="bc-nav" data-dir="1">›</button></div>' +
+      '<div class="bc-grid bc-dow">' + dow.map(function (d) { return '<span>' + d + '</span>'; }).join('') + '</div>' +
+      '<div class="bc-grid">';
+    for (var i = 0; i < startDow; i++) html += '<span class="bc-empty"></span>';
+    for (var d = 1; d <= daysInMonth; d++) {
+      var iso = y + '-' + String(m + 1).padStart(2, '0') + '-' + String(d).padStart(2, '0');
+      var cls = 'bc-day';
+      if (iso === todayIso) cls += ' today';
+      if (iso === sel) cls += ' selected';
+      if (withMatches[iso]) cls += ' has-match';
+      html += '<button type="button" class="' + cls + '" data-iso="' + iso + '">' + d + '</button>';
+    }
+    html += '</div></div>';
+
+    var wrap = document.createElement('div');
+    wrap.innerHTML = html;
+    var cal = wrap.firstChild;
+    var btn = host.querySelector('#fx-date-btn');
+    if (btn && btn.parentNode) btn.parentNode.insertBefore(cal, btn.nextSibling);
+    else host.appendChild(cal);
+
+    cal.querySelectorAll('.bc-nav').forEach(function (b) {
+      b.addEventListener('click', function (ev) {
+        ev.stopPropagation();
+        var dir = Number(this.getAttribute('data-dir'));
+        var nm = fxCalendarMonth.m + dir, ny = fxCalendarMonth.y;
+        if (nm < 0) { nm = 11; ny--; } else if (nm > 11) { nm = 0; ny++; }
+        fxCalendarMonth = { y: ny, m: nm };
+        renderFxCalendar(host);
+      });
+    });
+    cal.querySelectorAll('.bc-day').forEach(function (b) {
+      b.addEventListener('click', function (ev) {
+        ev.stopPropagation();
+        fixturesFilter.date = this.getAttribute('data-iso');
+        cal.parentNode.removeChild(cal);
+        updateFxDateBtn();
+        renderFixtures();
+      });
+    });
+  }
+
   function loadFixtures() {
     var host = document.getElementById('panel-matches');
     if (!host) return;
@@ -1672,6 +1759,13 @@
             sel.appendChild(o);
           }
         }
+        if (!fixturesFilter.date) {
+          var td = moscowTodayStr();
+          var set = fxDatesWithMatches();
+          var pick = set[td] ? td : (betsState.dates || []).filter(function (x) { return x >= td; })[0] || td;
+          fixturesFilter.date = pick;
+        }
+        updateFxDateBtn();
         renderFixtures();
         loadFixturesPreds();
       })
