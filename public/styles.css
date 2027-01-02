@@ -484,3 +484,19 @@ table.league-table tbody tr:hover { background: rgba(255,255,255,.03); }
 .bets-date-chip { cursor: pointer; border: 1px solid var(--border); background: rgba(16,28,47,.9); color: var(--muted); border-radius: 999px; padding: 4px 10px; font-size: 12px; }
 .bets-date-chip:hover { color: var(--text); border-color: #2b4d72; }
 .bets-date-chip.active { background: linear-gradient(180deg, #2fd16b, #19a653); color: #04210f; border-color: transparent; font-weight: 700; }
+
+/* Выпадающий список прогнозов (стрелка) */
+.fx-pred-toggle {
+  cursor: pointer; border: 1px solid var(--border); background: #12233a; color: var(--accent-2);
+  border-radius: 9px; padding: 5px 12px; font-size: 13px; font-weight: 700; line-height: 1;
+}
+.fx-pred-toggle:hover { border-color: var(--accent); color: var(--text); }
+.fx-pred-toggle[aria-expanded="true"] { background: var(--accent); color: #04210f; border-color: transparent; }
+.fx-pred-panel {
+  flex: 0 0 100%; order: 99; margin-top: 6px; padding: 8px 10px;
+  border: 1px solid var(--border); border-radius: 10px; background: rgba(10, 21, 37, .9);
+  display: flex; flex-direction: column; gap: 4px;
+}
+.fixture-row { flex-wrap: wrap; }
+.fx-pred-item { display: flex; justify-content: space-between; gap: 12px; font-size: 13px; color: var(--muted); }
+.fx-pred-item b { color: var(--text); }

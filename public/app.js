@@ -831,7 +831,8 @@
         awayWin: p.outcomes && p.outcomes.awayWin ? p.outcomes.awayWin.percent : null,
         over25: p.totals && p.totals.over25 ? p.totals.over25.percent : null,
         btts: p.bothToScore && p.bothToScore.yes ? p.bothToScore.yes.percent : null,
-        topScore: p.topScores && p.topScores[0] ? p.topScores[0].score : null
+        topScore: p.topScores && p.topScores[0] ? p.topScores[0].score : null,
+        expectedGoals: p.expectedGoals ? p.expectedGoals : null
       },
       savedAt: new Date().toISOString(),
       result: null
@@ -1278,8 +1279,7 @@
         var autoKey = String(f.home && f.home.id) + '|' + String(f.away && f.away.id) + '|' + isoDate;
         var autoPred = fixturesPreds && fixturesPreds[autoKey];
         if (autoPred && autoPred.homeWin != null) {
-          predCell = '<span class="fx-pred-val" title="П1 / Н / П2">' + esc(autoPred.homeWin) + '% / ' + esc(autoPred.draw) + '% / ' + esc(autoPred.awayWin) + '%</span>' +
-            '<span class="fx-pred-sub">ТБ2.5 ' + esc(autoPred.over25) + '% · ОЗ ' + esc(autoPred.btts) + '%</span>';
+          predCell = '<button type="button" class="fx-pred-toggle" data-fid="' + esc(fid) + '" aria-expanded="false" title="Показать 10 прогнозов">▼</button>';
         } else {
           predCell = '<button type="button" class="fx-pred-btn" data-fid="' + esc(fid) + '">Прогноз</button>';
         }
@@ -1295,11 +1295,73 @@
     if (!list._fxBound) {
       list._fxBound = true;
       list.addEventListener('click', function (ev) {
-        var btn = ev.target && ev.target.closest ? ev.target.closest('.fx-pred-btn') : null;
-        if (!btn) return;
-        showFixturePrediction(btn);
+        if (ev.target && ev.target.closest) {
+          var tog = ev.target.closest('.fx-pred-toggle');
+          if (tog) { toggleFixturePredictions(tog); return; }
+          var btn = ev.target.closest('.fx-pred-btn');
+          if (btn) { showFixturePrediction(btn); return; }
+        }
       });
     }
+  }
+
+  // 10 прогнозов по матчу: 3 исхода + 3 двойных шанса + 2 тотала + 2 обе забьют
+  // 15 прогнозов по матчу
+  // 10 прогнозов по матчу (исходы, двойной шанс, тоталы, обе забьют)
+  function buildTenPredictions(pred) {
+    if (!pred) return [];
+    var hw = pred.homeWin, dr = pred.draw, aw = pred.awayWin;
+    var over = pred.over25, btts = pred.btts;
+    function r(x) { return Math.round(x * 10) / 10; }
+    var out = [];
+    if (hw != null) out.push({ label: '1. П1 (победа хозяев)', val: hw + '%' });
+    if (dr != null) out.push({ label: '2. Ничья', val: dr + '%' });
+    if (aw != null) out.push({ label: '3. П2 (победа гостей)', val: aw + '%' });
+    if (hw != null && dr != null) out.push({ label: '4. 1X (хозяева или ничья)', val: r(hw + dr) + '%' });
+    if (hw != null && aw != null) out.push({ label: '5. 12 (без ничьей)', val: r(hw + aw) + '%' });
+    if (dr != null && aw != null) out.push({ label: '6. X2 (ничья или гости)', val: r(dr + aw) + '%' });
+    if (over != null) out.push({ label: '7. ТБ 2.5', val: over + '%' });
+    if (over != null) out.push({ label: '8. ТМ 2.5', val: r(100 - over) + '%' });
+    if (btts != null) out.push({ label: '9. Обе забьют — да', val: btts + '%' });
+    if (btts != null) out.push({ label: '10. Обе забьют — нет', val: r(100 - btts) + '%' });
+    return out;
+  }
+
+  function toggleFixturePredictions(tog) {
+    var fid = tog.getAttribute('data-fid');
+    var row = tog.closest('.fixture-row');
+    if (!row) return;
+    var existing = row.querySelector('.fx-pred-panel');
+    if (existing) {
+      existing.parentNode.removeChild(existing);
+      tog.setAttribute('aria-expanded', 'false');
+      return;
+    }
+    var f = null;
+    (fixturesAll || []).forEach(function (x) {
+      if (String(x.home && x.home.id) + '|' + String(x.away && x.away.id) + '|' + x.date === fid) f = x;
+    });
+    if (!f) return;
+    var isoDate = ddmmyyyyToISOStore(f.originalDate || f.date);
+    var key = String(f.home && f.home.id) + '|' + String(f.away && f.away.id) + '|' + isoDate;
+    var pred = fixturesPreds && fixturesPreds[key];
+    var items = buildTenPredictions(pred);
+    if (!items.length) {
+      var err = document.createElement('div');
+      err.className = 'fx-pred-panel';
+      err.innerHTML = '<div class="fx-pred-item"><span>Прогноз недоступен</span></div>';
+      row.appendChild(err);
+      return;
+    }
+    var panel = document.createElement('div');
+    panel.className = 'fx-pred-panel';
+    var html = '';
+    items.forEach(function (it) {
+      html += '<div class="fx-pred-item"><span>' + esc(it.label) + '</span><b>' + esc(it.val) + '</b></div>';
+    });
+    panel.innerHTML = html;
+    row.appendChild(panel);
+    tog.setAttribute('aria-expanded', 'true');
   }
 
   function showFixturePrediction(btn) {
