@@ -397,7 +397,7 @@ async function analyze(params) {
 
 function moscowDateUTC(offsetDays = 0) {
   const now = new Date();
-  const msk = new Date(now.getTime() + 3 * 3600 * 1000);
+  const msk = new Date(now.getTime() + 2 * 3600 * 1000);
   return Date.UTC(msk.getUTCFullYear(), msk.getUTCMonth(), msk.getUTCDate() + offsetDays);
 }
 
@@ -453,6 +453,7 @@ async function predictFixture(f) {
       over25: p.totals && p.totals.over25 ? p.totals.over25.percent : null,
       btts: p.bothToScore && p.bothToScore.yes ? p.bothToScore.yes.percent : null,
       topScore: p.topScores && p.topScores[0] ? p.topScores[0].score : null,
+      expectedGoals: p.expectedGoals && typeof p.expectedGoals === 'object' ? { home: p.expectedGoals.home, away: p.expectedGoals.away } : null,
     },
     savedAt: new Date().toISOString(),
     auto: true,
@@ -592,7 +593,7 @@ async function dailyAutoPredict(force = false) {
   }
 }
 
-// Планировщик: проверяем каждую минуту, не наступил ли новый день (МСК 00:00)
+// Планировщик: проверяем каждую минуту, не наступил ли новый день (Калининград 00:00)
 let schedulerTimer = null;
 function startScheduler() {
   if (schedulerTimer) return;
@@ -734,9 +735,10 @@ const server = http.createServer(async (req, res) => {
     if (u.pathname === '/api/fixtures') {
       const limit = Math.max(1, Math.min(200, Number(u.searchParams.get('limit') || 30)));
       const includePast = u.searchParams.get('includePast') === '1';
+      const scope = String(u.searchParams.get('scope') || 'domestic');
       try {
-        const fixtures = await tm.getUpcomingFixtures({ limit, includePast });
-        return sendJson(res, 200, { ok: true, fixtures });
+        const fixtures = await tm.getUpcomingFixtures({ limit, includePast, scope });
+        return sendJson(res, 200, { ok: true, scope, fixtures });
       } catch (e) {
         return sendJson(res, 500, { ok: false, error: 'Не удалось загрузить матчи: ' + e.message });
       }
