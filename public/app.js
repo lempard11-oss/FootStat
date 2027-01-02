@@ -22,6 +22,35 @@
   var sideLeft = document.getElementById('side-left');
   var sideRight = document.getElementById('side-right');
 
+  // Русское название команды для подписи "English (Русский)"
+  function teamRuName(eng) {
+    var name = String(eng || '').trim();
+    if (!name) return name;
+    var list = window.SUGEEST_TEAMS || [];
+    var q = name.toLowerCase().replace(/\s+/g, ' ');
+    var best = null;
+    for (var i = 0; i < list.length; i++) {
+      var e = list[i];
+      var en = String(e.name || '').toLowerCase();
+      if (en === q || en.replace(/ fc$| cf$/, '') === q || en.indexOf(q) === 0 || q.indexOf(en.replace(/ fc$| cf$/, '')) === 0) { best = e; break; }
+      for (var k = 0; k < (e.aliases || []).length; k++) {
+        var a = e.aliases[k];
+        if (!a) continue;
+        if (a === q) { best = e; break; }
+      }
+      if (best) break;
+    }
+    if (!best) return name;
+    // первый алиас на кириллице
+    var ru = null;
+    for (var j = 0; j < (best.aliases || []).length; j++) {
+      if (/[а-яё]/i.test(best.aliases[j])) { ru = best.aliases[j]; break; }
+    }
+    if (!ru) return name;
+    ru = ru.charAt(0).toUpperCase() + ru.slice(1);
+    return name + ' (' + ru + ')';
+  }
+
   function esc(s) {
     return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) {
       return c === '&' ? '&amp;' : c === '<' ? '&lt;' : c === '>' ? '&gt;' : c === '"' ? '&quot;' : '&#39;';
@@ -621,7 +650,7 @@
       }
       var rows = tb.rows.map(function (r) {
         var mine = String(r.teamId) === String(team.id);
-        return '<tr class="' + (mine ? 'me' : '') + '"><td>' + esc(r.rank) + '</td><td class="tl">' + esc(r.team) + '</td>' +
+        return '<tr class="' + (mine ? 'me' : '') + '"><td>' + esc(r.rank) + '</td><td class="tl">' + esc(teamRuName(r.team)) + '</td>' +
           '<td>' + esc(r.played) + '</td><td>' + esc(r.wins) + '</td><td>' + esc(r.draws) + '</td><td>' + esc(r.losses) + '</td>' +
           '<td>' + esc(r.goals) + '</td><td>' + esc(r.diff) + '</td><td><b>' + esc(r.points) + '</b></td></tr>';
       }).join('');
@@ -640,7 +669,7 @@
     var a = data.teams.a;
     var b = data.teams.b;
     var html = '<div class="result-section match-banner">' +
-      '<div class="mb-main"><div class="mb-teams"><div class="mb-team"><span class="mb-logo-wrap">' + (m.homeBadge ? '<img class="mb-logo" src="' + esc(m.homeBadge) + '" alt="">' : '<span class="mb-logo logo-fallback">⚽</span>') + '</span><span class="mb-name">' + esc(m.homeName) + '</span></div>' +
+      '<div class="mb-main"><div class="mb-teams"><div class="mb-team"><span class="mb-logo-wrap">' + (m.homeBadge ? '<img class="mb-logo" src="' + esc(m.homeBadge) + '" alt="">' : '<span class="mb-logo logo-fallback">⚽</span>') + '</span><span class="mb-name">' + esc(teamRuName(m.homeName)) + '</span></div>' +
       '<span class="mb-vs">VS</span>' +
       '<div class="mb-team"><span class="mb-logo-wrap">' + (m.awayBadge ? '<img class="mb-logo" src="' + esc(m.awayBadge) + '" alt="">' : '<span class="mb-logo logo-fallback">⚽</span>') + '</span><span class="mb-name">' + esc(m.awayName) + '</span></div></div>' +
       '<div class="m-meta">' + (m.found ? fmtDate(m.date) + (m.competition ? ' · ' + esc(m.competition) : '') : 'Матч в календаре не найден — прогноз условный') + '</div></div>' +
@@ -676,7 +705,7 @@
     var teamsRow = '<div class="mb-teams">' +
       '<div class="mb-team"><span class="mb-logo-wrap">' + homeLogo + '</span><span class="mb-name">' + esc(m.homeName) + '</span></div>' +
       '<span class="mb-vs">' + (hasScore ? esc(m.homeScore) + ':' + esc(m.awayScore) : 'VS') + '</span>' +
-      '<div class="mb-team"><span class="mb-logo-wrap">' + awayLogo + '</span><span class="mb-name">' + esc(m.awayName) + '</span></div>' +
+      '<div class="mb-team"><span class="mb-logo-wrap">' + awayLogo + '</span><span class="mb-name">' + esc(teamRuName(m.awayName)) + '</span></div>' +
       '</div>';
     var metaText = m.found
       ? fmtDate(m.date) + (m.competition ? ' · ' + esc(m.competition) : '') + (hasScore ? ' · матч сыгран' : '')
@@ -842,7 +871,7 @@
 
   function moscowTodayStr() {
     var now = new Date();
-    var msk = new Date(now.getTime() + 3 * 3600 * 1000);
+    var msk = new Date(now.getTime() + 2 * 3600 * 1000);
     var pad = function (n) { return String(n).padStart(2, '0'); };
     return msk.getUTCFullYear() + '-' + pad(msk.getUTCMonth() + 1) + '-' + pad(msk.getUTCDate());
   }
@@ -1261,7 +1290,7 @@
           resText = 'ожидает';
         }
         rows += '<div class="bet-row">' +
-          '<div class="bet-head"><b>' + esc(p.date) + '</b> — ' + esc(p.home.name) + ' vs ' + esc(p.away.name) + (p.competition ? ' · ' + esc(p.competition) : '') + ' <span class="badge bet-res">' + esc(resText) + '</span>' +
+          '<div class="bet-head"><b>' + esc(p.date) + '</b> — ' + esc(teamRuName(p.home.name)) + ' vs ' + esc(teamRuName(p.away.name)) + (p.competition ? ' · ' + esc(p.competition) : '') + ' <span class="badge bet-res">' + esc(resText) + '</span>' +
           ' <button type="button" class="bet-pred-toggle" data-bet-key="' + esc(p.key) + '" aria-expanded="false" title="Показать 10 прогнозов">▼</button></div>' +
           '<div class="bet-pred">Прогноз: ' + esc(predText) + '</div>' +
           (hitsHtml ? '<div class="bet-hits">' + hitsHtml + '</div>' : '') +
@@ -1405,7 +1434,7 @@
   }
   function moscowTodayUTC() {
     var now = new Date();
-    var msk = new Date(now.getTime() + 3 * 3600 * 1000);
+    var msk = new Date(now.getTime() + 2 * 3600 * 1000);
     return Date.UTC(msk.getUTCFullYear(), msk.getUTCMonth(), msk.getUTCDate());
   }
   function normText(s) {
@@ -1488,9 +1517,9 @@
         }
       }
       html += '<div class="fixture-row' + (f.played ? ' played' : '') + '" data-fid="' + esc(fid) + '">' +
-        '<span class="fx-team fx-home">' + esc(f.home && f.home.name) + '</span>' +
+        '<span class="fx-team fx-home">' + esc(teamRuName(f.home && f.home.name)) + '</span>' +
         '<span class="fx-mid">' + midText + '<span class="fx-comp">' + esc(f.competition || '') + '</span></span>' +
-        '<span class="fx-team fx-away">' + esc(f.away && f.away.name) + '</span>' +
+        '<span class="fx-team fx-away">' + esc(teamRuName(f.away && f.away.name)) + '</span>' +
         '<span class="fx-pred">' + predCell + '</span>' +
         '</div>';
     });
@@ -1606,7 +1635,7 @@
   function buildFixturesUi(host) {
     host.innerHTML = '<section class="card empty-panel">' +
       '<h2 class="section-title">Футбольные матчи</h2>' +
-      '<p class="kv">Ближайшие матчи. Время указано московское.</p>' +
+      '<p class="kv">Ближайшие матчи. Время указано калининградское (UTC+2).</p>' +
       '<div class="fx-filters">' +
       '<button type="button" id="fx-date-btn" class="fx-input fx-date-btn" title="Выбрать дату">Дата ▾</button>' +
       '<button type="button" data-period="today" class="fx-today-btn">Сегодня</button>' +
@@ -1796,7 +1825,7 @@
       top.forEach(function (p) {
         var pr = p.pred || {};
         html += '<div class="top-day-row"><span class="td-time">' + esc(p.time || '') + '</span>' +
-          '<span class="td-match"><b>' + esc(p.home.name) + '</b> vs <b>' + esc(p.away.name) + '</b>' +
+          '<span class="td-match"><b>' + esc(teamRuName(p.home.name)) + '</b> vs <b>' + esc(teamRuName(p.away.name)) + '</b>' +
           ' <span class="kv">' + esc(p.competition || '') + '</span></span>' +
           '<span class="td-pred">П1 ' + esc(pr.homeWin) + '% / Н ' + esc(pr.draw) + '% / П2 ' + esc(pr.awayWin) + '%</span></div>';
       });
@@ -1895,7 +1924,7 @@
       var diff = ts - now;
       if (diff > 0 && diff <= 15 * 60 * 1000) {
         sendNotify('Матч скоро начнётся: ' + f.home.name + ' — ' + f.away.name,
-          'Начало в ' + f.time + ' (МСК) · ' + (f.competition || ''), 'match-' + f.home.id + '-' + f.away.id);
+          'Начало в ' + f.time + ' (КЛГ) · ' + (f.competition || ''), 'match-' + f.home.id + '-' + f.away.id);
       }
     });
   }
@@ -1969,7 +1998,7 @@
       '<th>#</th><th class="tl">Команда</th><th>И</th><th>В</th><th>Н</th><th>П</th><th>Голы</th><th>±</th><th>О</th>' +
       '</tr></thead><tbody>';
     table.forEach(function (r) {
-      html += '<tr><td>' + esc(r.rank) + '</td><td class="tl">' + esc(r.team) + '</td>' +
+      html += '<tr><td>' + esc(r.rank) + '</td><td class="tl">' + esc(teamRuName(r.team)) + '</td>' +
         '<td>' + esc(r.played) + '</td><td>' + esc(r.wins) + '</td><td>' + esc(r.draws) + '</td><td>' + esc(r.losses) + '</td>' +
         '<td>' + esc(r.goals) + '</td><td>' + esc(r.diff) + '</td><td><b>' + esc(r.points) + '</b></td></tr>';
     });
@@ -1982,7 +2011,7 @@
         '</tr></thead><tbody>';
       scorers.slice(0, 15).forEach(function (s, i) {
         html += '<tr><td>' + (i + 1) + '</td><td class="tl">' + esc(s.name) + (s.position ? ' <span class="kv">' + esc(s.position) + '</span>' : '') + '</td>' +
-          '<td class="tl">' + esc(s.club ? s.club.name : '—') + '</td><td>' + esc(s.appearances != null ? s.appearances : '—') + '</td><td><b>' + esc(s.goals) + '</b></td></tr>';
+          '<td class="tl">' + esc(s.club ? teamRuName(s.club.name) : '—') + '</td><td>' + esc(s.appearances != null ? s.appearances : '—') + '</td><td><b>' + esc(s.goals) + '</b></td></tr>';
       });
       html += '</tbody></table></div>';
     } else {

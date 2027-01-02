@@ -498,7 +498,7 @@ table.league-table tbody tr:hover { background: rgba(255,255,255,.03); }
   display: flex; flex-direction: column; gap: 4px;
 }
 .fixture-row { flex-wrap: wrap; }
-.fx-pred-item { display: flex; justify-content: space-between; gap: 12px; font-size: 13px; color: var(--muted); }
+.fx-pred-item { display: flex; justify-content: flex-start; gap: 8px; font-size: 13px; color: var(--muted); }
 .fx-pred-item b { color: var(--text); }
 
 /* Выпадающий список 10 прогнозов в «Аналитике ставок» */
@@ -513,7 +513,7 @@ table.league-table tbody tr:hover { background: rgba(255,255,255,.03); }
   border: 1px solid var(--border); border-radius: 10px; background: rgba(10, 21, 37, .9);
   display: flex; flex-direction: column; gap: 4px;
 }
-.bet-pred-panel .fx-pred-item { display: flex; justify-content: space-between; gap: 12px; font-size: 13px; color: var(--muted); }
+.bet-pred-panel .fx-pred-item { display: flex; justify-content: flex-start; gap: 8px; font-size: 13px; color: var(--muted); }
 .bet-pred-panel .fx-pred-item b { color: var(--text); }
 
 /* Свой календарь выбора даты */
